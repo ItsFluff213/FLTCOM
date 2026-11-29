@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 14,
+  "protocolVersion": 19,
   "type": "fleet",
   "seq": 0,
   "ut": 5184000,
@@ -810,6 +810,149 @@
         "y": 0.1626,
         "z": 0.588662,
         "w": -0.763274
+      },
+      "docking": null,
+      "spaceObject": null
+    },
+    {
+      "id": 1111,
+      "registryCode": "FLT-1111-BAS",
+      "name": "Mun Base Prime",
+      "vesselType": "base",
+      "location": {
+        "kind": "surface",
+        "situation": "landed",
+        "body": "Mun",
+        "latitude": 0.06021385919380437,
+        "longitude": -0.8936085770210968,
+        "altitude": 1795
+      },
+      "loaded": false,
+      "controllable": true,
+      "comms": "link",
+      "signalStrength": 0.82,
+      "crewCapacity": 4,
+      "crew": [
+        {
+          "name": "Bob Kerman",
+          "trait": "Scientist",
+          "level": 2
+        },
+        {
+          "name": "Sigrid Kerman",
+          "trait": "Engineer",
+          "level": 1
+        }
+      ],
+      "resources": [
+        {
+          "name": "ElectricCharge",
+          "amount": 4200,
+          "capacity": 6000
+        },
+        {
+          "name": "Ore",
+          "amount": 2100,
+          "capacity": 3000
+        },
+        {
+          "name": "LiquidFuel",
+          "amount": 630,
+          "capacity": 900
+        },
+        {
+          "name": "Oxidizer",
+          "amount": 770,
+          "capacity": 1100
+        }
+      ],
+      "mass": 22800,
+      "deltaV": null,
+      "attitude": {
+        "x": 0.153616,
+        "y": 0.159775,
+        "z": 0.702934,
+        "w": 0.675838
+      },
+      "docking": null,
+      "spaceObject": null
+    },
+    {
+      "id": 1112,
+      "registryCode": "FLT-1112-RVR",
+      "name": "Mun Rover 1",
+      "vesselType": "rover",
+      "location": {
+        "kind": "surface",
+        "situation": "landed",
+        "body": "Mun",
+        "latitude": 0.05061454830783556,
+        "longitude": -0.9128071987930343,
+        "altitude": 1902
+      },
+      "loaded": false,
+      "controllable": true,
+      "comms": "link",
+      "signalStrength": 0.82,
+      "crewCapacity": 2,
+      "crew": [
+        {
+          "name": "Ludo Kerman",
+          "trait": "Pilot",
+          "level": 1
+        }
+      ],
+      "resources": [
+        {
+          "name": "ElectricCharge",
+          "amount": 560,
+          "capacity": 800
+        }
+      ],
+      "mass": 2100,
+      "deltaV": null,
+      "attitude": {
+        "x": -0.147418,
+        "y": -0.348436,
+        "z": 0.852507,
+        "w": 0.360684
+      },
+      "docking": null,
+      "spaceObject": null
+    },
+    {
+      "id": 1113,
+      "registryCode": "FLT-1113-RVR",
+      "name": "KSC Rover",
+      "vesselType": "rover",
+      "location": {
+        "kind": "surface",
+        "situation": "landed",
+        "body": "Kerbin",
+        "latitude": -0.005585053606381855,
+        "longitude": -1.2952088379049917,
+        "altitude": 74
+      },
+      "loaded": false,
+      "controllable": true,
+      "comms": "link",
+      "signalStrength": 0.82,
+      "crewCapacity": 0,
+      "crew": [],
+      "resources": [
+        {
+          "name": "ElectricCharge",
+          "amount": 560,
+          "capacity": 800
+        }
+      ],
+      "mass": 1400,
+      "deltaV": null,
+      "attitude": {
+        "x": -0.006885,
+        "y": -0.19806,
+        "z": 0.979574,
+        "w": 0.034053
       },
       "docking": null,
       "spaceObject": null
@@ -2326,7 +2469,149 @@
         "body": "Mun",
         "latitude": 0.05585053606381855,
         "longitude": -0.9023352232810684
+      },
+      {
+        "id": "vessel:1111",
+        "name": "Mun Base Prime",
+        "kind": "vessel",
+        "body": "Mun",
+        "latitude": 0.06021385919380437,
+        "longitude": -0.8936085770210968
+      },
+      {
+        "id": "vessel:1112",
+        "name": "Mun Rover 1",
+        "kind": "vessel",
+        "body": "Mun",
+        "latitude": 0.05061454830783556,
+        "longitude": -0.9128071987930343
+      },
+      {
+        "id": "vessel:1113",
+        "name": "KSC Rover",
+        "kind": "vessel",
+        "body": "Kerbin",
+        "latitude": -0.005585053606381855,
+        "longitude": -1.2952088379049917
       }
     ]
-  }
+  },
+  "comms": {
+    "stations": [
+      {
+        "id": "station:KSC",
+        "name": "Kerbal Space Center",
+        "body": "Kerbin",
+        "latitude": -0.0016964600329384882,
+        "longitude": -1.3012773477141761,
+        "altitude": 70
+      },
+      {
+        "id": "station:Baikerbanur",
+        "name": "Baikerbanur",
+        "body": "Kerbin",
+        "latitude": 0.3606461099858483,
+        "longitude": -2.555528544062617,
+        "altitude": 430
+      }
+    ],
+    "links": [
+      {
+        "from": "vessel:1101",
+        "to": "station:KSC",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1102",
+        "to": "station:Baikerbanur",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1103",
+        "to": "vessel:1107",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1104",
+        "to": "vessel:1102",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1105",
+        "to": "station:KSC",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1107",
+        "to": "vessel:1102",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1111",
+        "to": "vessel:1107",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1112",
+        "to": "vessel:1107",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1113",
+        "to": "station:KSC",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1301",
+        "to": "station:KSC",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1302",
+        "to": "station:Baikerbanur",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1303",
+        "to": "station:KSC",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1304",
+        "to": "station:Baikerbanur",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1305",
+        "to": "station:KSC",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1306",
+        "to": "vessel:1102",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1311",
+        "to": "vessel:1102",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1312",
+        "to": "vessel:1102",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1313",
+        "to": "vessel:1102",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1314",
+        "to": "vessel:1102",
+        "strength": 0.46
+      }
+    ]
+  },
+  "scanSat": false
 }

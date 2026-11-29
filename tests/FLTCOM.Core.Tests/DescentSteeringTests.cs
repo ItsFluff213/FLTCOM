@@ -41,7 +41,7 @@ namespace FLTCOM.Core.Tests
             Vector3d x = s.Position;
             Vector3d v = s.Velocity + s.Prograde * plan.Prograde + s.Normal * plan.Normal + s.RadialOut * plan.Radial + s.Normal * burnError;
             mass /= Math.Exp(plan.DeorbitDeltaV / (isp * G0));
-            var guide = new LandingGuide(body, target, ground, 4.32, 6_057, 1_000, 20);
+            var guide = new LandingGuide(body, target, ground, 4.32, 6_057, 1_000, 20, Terrain.Level(ground), SafeSlope.Default, null);
 
             Vector3d nose = (v - s.Velocity).Normalized;
             Vector3d? last = null;

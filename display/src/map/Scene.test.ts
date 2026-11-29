@@ -140,6 +140,22 @@ describe("buildScene", () => {
     const around = fleet.vessels.filter((vessel) => ["Kerbin", "Mun", "Minmus"].includes(vessel.location.kind === "orbit" ? vessel.location.orbit.referenceBody : vessel.location.body));
     expect(scene.entities.filter((entity) => entity.kind === "vessel")).toHaveLength(around.length);
   });
+
+  it("draws comms links only when asked, from the vessel's own placement to a station on the ground", () => {
+    expect(buildScene({ fleet: kerbin, center: "Kerbin", selectedId: null }).links).toEqual([]);
+    const scene = buildScene({ fleet: kerbin, center: "Kerbin", selectedId: null, comms: true });
+    expect(scene.links.length).toBe(kerbin.comms!.links.length);
+    const rover = scene.links.find((link) => link.id === "vessel:1113|station:KSC")!;
+    const entity = scene.entities.find((candidate) => candidate.id === "vessel:1113")!;
+    expect(rover.from).toEqual({ id: entity.id, frame: entity.frame, scaledBy: entity.scaledBy, position: entity.position });
+    expect(rover.to.frame).toBe("Kerbin");
+    expect(length(rover.to.position)).toBeCloseTo(scene.center.radius + 70, 0);
+  });
+
+  it("leaves out a link whose other end is not in the scene", () => {
+    const scene = buildScene({ fleet: { ...kerbin, comms: { stations: kerbin.comms!.stations, links: [{ from: "vessel:1101", to: "vessel:999999", strength: 1 }, { from: "station:Nowhere", to: "vessel:1101", strength: 1 }] } }, center: "Kerbin", selectedId: null, comms: true });
+    expect(scene.links).toEqual([]);
+  });
 });
 
 describe("rocks", () => {

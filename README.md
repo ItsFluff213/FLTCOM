@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/fltcom-mark.svg" width="128" alt="FLTCOM logo: a planet with an amber orbit and a green ship"></p>
+
 # FLTCOM
 
 FLTCOM is a fleet manager for **Kerbal Space Program 1.12.5**. It tracks every ship in your save on a 3D map in your browser, briefs each operation you compose, and flies the burns once you approve.
@@ -8,9 +10,19 @@ FLTCOM is a fleet manager for **Kerbal Space Program 1.12.5**. It tracks every s
 
 [Project website](site/index.html) · [Releases](../../releases) · [Give feedback](#give-feedback)
 
-## What's new in the preview
+## What's new in 0.2.0
 
-The display is completely refreshed, and FLTCOM now flies much more than orbit changes:
+- **Surface analyser.** Landing briefings read the ground round the target and move a steep or cramped landing to level ground nearby, unless you ask for the exact spot.
+- **Terrain clearance and touchdown pick.** The descent stays above high ground and picks a level spot to put down on in the final descent.
+- **Direct landings** on another body straight from orbit, and Mun returns straight into Kerbin's air.
+- **Surface map** with relief, night shading, ground track and touchdown marker; **CommNet links** on the 3D map.
+- **Safety override** for red contingencies, and **Luna Multiplayer** support for the ship you fly.
+
+The [0.2.0 release notes](docs/release/v0.2.0.md) have the full list.
+
+### Since the first preview
+
+FLTCOM flies much more than orbit changes:
 
 - **Launch to orbit** from the launch pad to a target orbit, optionally waiting for a plane.
 - **Landings** on the launch pad, the runway, or chosen coordinates, with a live descent readout.
@@ -56,12 +68,14 @@ Orbit changes (circularize, apoapsis, periapsis, inclination, circular orbit at 
 
 ## Install
 
-FLTCOM is not on CKAN yet. Install it by hand:
+Install FLTCOM with [CKAN](https://github.com/KSP-CKAN/CKAN) once it is listed there, or by hand:
 
-1. Download the FLTCOM package from [Releases](../../releases), not the source code archive.
+1. Download `FLTCOM-<version>.zip` from [Releases](../../releases), not the source code archive.
 2. Close KSP and back up your save.
 3. Copy the package's `GameData/FLTCOM` folder into your KSP `GameData` folder. You should end up with `GameData/FLTCOM/FLTCOM.dll`.
 4. Start KSP 1.12.5 and load a save.
+
+**Network use.** FLTCOM runs a small web server inside KSP so your browser can show the display. It listens on `127.0.0.1:47800` only, so other computers cannot connect, and it sends nothing to the internet.
 
 ## Quick start
 
@@ -75,12 +89,12 @@ For several ships, create a named group in the **GROUPS** panel and add ships to
 
 ## Give feedback
 
-This preview exists to find out whether the new display works. Tell us what confused you, what felt slow, and how much you like the look:
+Tell us what confused you, what felt slow, and how much you like the look:
 
 - [UI feedback](../../issues/new?template=ui-feedback.yml) for anything about the look and feel. One screen per issue is easiest to act on.
 - [Bug report](../../issues/new?template=bug-report.yml) for anything that breaks.
 
-Known limits of the preview: constellation rings are equatorial or tilted and only around the body the carrier orbits; background burns only stage; a spent stage stays attached until you press space; the display is localhost only; KSP 1.12.5 only. The [release notes](docs/release/v0.1.0-preview.md) have the details.
+Known limits: constellation rings are equatorial or tilted and only around the body the carrier orbits; background burns only stage, and a stage spent in one stays attached until you press space; group operations are off on a Luna Multiplayer server; the display is localhost only; KSP 1.12.5 only. The [release notes](docs/release/v0.2.0.md) have the details.
 
 ## Build from source
 

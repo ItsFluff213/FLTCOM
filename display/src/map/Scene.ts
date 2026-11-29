@@ -1,6 +1,8 @@
+import { heliocentric } from "../briefing/daylight.ts";
 import { arcPath, meanMotion, orbitPath, vesselPosition, type Vec3 } from "../lib/kepler.ts";
 import { offsetText } from "../lib/missions.ts";
 import type { Body, Fleet, Orbit, Quat, SizeClass, Vessel } from "../protocol.gen.ts";
+import { resolveLinks } from "./comms.ts";
 import type { LayoutRock } from "./systemLayout.ts";
 
 export type Role = "fleet" | "selected" | "alert" | "planned" | "operation" | "body";
@@ -80,6 +82,17 @@ export interface Entity extends Placement {
   home: string | null;
 }
 
+/** One end of a comms line: a vessel (by entity id, so it moves wherever the layout draws the vessel) or a ground station. */
+export type LinkEnd = Placement & { position: Vec3; id?: string };
+
+export interface MapLink {
+  id: string;
+  /** 0 to 1. */
+  strength: number;
+  from: LinkEnd;
+  to: LinkEnd;
+}
+
 export interface MapScene {
   center: Body;
   /** How far out the map reaches, in metres: the sphere of influence, or past the farthest moon. */
@@ -91,6 +104,8 @@ export interface MapScene {
   entities: Entity[];
   /** Asteroids and comets on orbits, for the layout to keep clear of bodies and of each other. */
   rocks: LayoutRock[];
+  /** CommNet hops between things in this scene; empty when comms lines are off or CommNet is. */
+  links: MapLink[];
 }
 
 export interface SceneInput {
@@ -102,6 +117,8 @@ export interface SceneInput {
   members?: ReadonlySet<number>;
   operating?: ReadonlySet<number>;
   models?: ReadonlyMap<number, string | null>;
+  /** Draw the fleet's CommNet links. */
+  comms?: boolean;
 }
 
 const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
@@ -140,7 +157,7 @@ export function surfacePoint(body: Body, latitude: number, longitude: number, al
   return { x: r * Math.cos(latitude) * Math.cos(angle), y: r * Math.cos(latitude) * Math.sin(angle), z: r * Math.sin(latitude) };
 }
 
-export function buildScene({ fleet, center: centerName, selectedId, burns = [], landings = [], members = new Set(), operating = new Set(), models = new Map() }: SceneInput): MapScene {
+export function buildScene({ fleet, center: centerName, selectedId, burns = [], landings = [], members = new Set(), operating = new Set(), models = new Map(), comms = false }: SceneInput): MapScene {
   const planned = new Set(burns.map((burn) => burn.vesselId));
   const bodies = new Map(fleet.bodies.map((body) => [body.name, body]));
   const center = bodies.get(centerName) ?? fleet.bodies.find((body) => body.orbit === null) ?? fleet.bodies[0]!;
@@ -161,14 +178,7 @@ export function buildScene({ fleet, center: centerName, selectedId, burns = [], 
     return position;
   };
 
-  const heliocentric = (name: string): Vec3 => {
-    let position = ORIGIN;
-    for (let body = bodies.get(name); body?.orbit; body = bodies.get(body.orbit.referenceBody)) {
-      position = add(position, vesselPosition(body.orbit));
-    }
-    return position;
-  };
-  const fromStar = heliocentric(center.name);
+  const fromStar = heliocentric(fleet.bodies, center.name) ?? ORIGIN;
   const starDistance = Math.hypot(fromStar.x, fromStar.y, fromStar.z);
   const sunDirection = center.orbit && starDistance > 0 ? { x: -fromStar.x / starDistance, y: -fromStar.y / starDistance, z: -fromStar.z / starDistance } : null;
 
@@ -265,7 +275,7 @@ export function buildScene({ fleet, center: centerName, selectedId, burns = [], 
     if (burn.orbitAfter && burn.orbitAfter.eccentricity < 1) {
       const after = burn.orbitAfter;
       const frame = bodies.get(after.referenceBody);
-      const afterOrigin = where(after.referenceBody) ?? (frame ? sub(heliocentric(frame.name), fromStar) : null);
+      const afterOrigin = where(after.referenceBody) ?? (frame ? sub(heliocentric(fleet.bodies, frame.name) ?? ORIGIN, fromStar) : null);
       const next = burns.filter((other) => other.vesselId === burn.vesselId && other.nodeUt > burn.nodeUt).reduce<number | null>((soonest, other) => (soonest === null || other.nodeUt < soonest ? other.nodeUt : soonest), null);
       if (afterOrigin && frame) {
         // A leg in another body's frame, such as the flight between planets, is drawn from this burn to the next one, not as a whole orbit.
@@ -326,7 +336,21 @@ export function buildScene({ fleet, center: centerName, selectedId, burns = [], 
     });
   }
 
-  return { center, extent, sunDirection, bodies: mapBodies, rocks, orbits, entities };
+  const vessels = new Map(entities.filter((entity) => entity.kind === "vessel").map((entity) => [entity.vesselId, entity]));
+  const links: MapLink[] = resolveLinks<LinkEnd>(
+    comms ? fleet.comms : null,
+    (id) => {
+      const entity = vessels.get(id);
+      return entity ? { id: entity.id, frame: entity.frame, scaledBy: entity.scaledBy, position: entity.position } : null;
+    },
+    (station) => {
+      const body = bodies.get(station.body);
+      const origin = body ? where(body.name) : null;
+      return body && origin ? { frame: body.name, scaledBy: null, position: add(origin, surfacePoint(body, station.latitude, station.longitude, station.altitude)) } : null;
+    },
+  );
+
+  return { center, extent, sunDirection, bodies: mapBodies, rocks, orbits, entities, links };
 }
 
 /** The bodies the map can centre on: the star, every planet by distance, the moons of the planet in view, and anywhere a ship is. */

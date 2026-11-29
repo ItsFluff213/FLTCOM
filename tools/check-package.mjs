@@ -70,7 +70,10 @@ function homeNeedles(homes) {
   return [...spellings].flatMap((text) => [Buffer.from(text, "utf8"), Buffer.from(text, "utf16le")]);
 }
 
-export function checkPackage(packageDir, { homes = [homedir(), process.env.USERPROFILE, process.env.HOME] } = {}) {
+/** The dev-only background music keeps its settings under this localStorage key, so the key in a script means the music shipped. */
+const DEV_MUSIC_KEY = Buffer.from("fltcom.music", "utf8");
+
+export function checkPackage(packageDir, { homes = [homedir(), process.env.USERPROFILE, process.env.HOME], devMusic = false } = {}) {
   const root = resolve(packageDir);
   const errors = [];
   if (!existsSync(root) || !statSync(root).isDirectory()) {
@@ -111,6 +114,9 @@ export function checkPackage(packageDir, { homes = [homedir(), process.env.USERP
     if (needles.some((needle) => bytes.includes(needle))) {
       errors.push(`contains the builder's home folder path: ${entry.rel}`);
     }
+    if (!devMusic && extensionOf(entry.name) === ".js" && bytes.includes(DEV_MUSIC_KEY)) {
+      errors.push(`contains the dev-only music, build without -Dev: ${entry.rel}`);
+    }
     const lower = entry.name.toLowerCase();
     if (lower === "0harmony.dll") {
       errors.push(`forbidden 0Harmony.dll: ${entry.rel}`);
@@ -131,10 +137,10 @@ export function checkPackage(packageDir, { homes = [homedir(), process.env.USERP
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const target = process.argv[2];
   if (!target) {
-    console.error("usage: node tools/check-package.mjs <path to GameData/FLTCOM>");
+    console.error("usage: node tools/check-package.mjs <path to GameData/FLTCOM> [--dev-music]");
     process.exit(2);
   }
-  const errors = checkPackage(target);
+  const errors = checkPackage(target, { devMusic: process.argv.includes("--dev-music") });
   if (errors.length > 0) {
     for (const error of errors) {
       console.error(`package check failed: ${error}`);

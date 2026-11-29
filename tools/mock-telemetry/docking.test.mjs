@@ -16,7 +16,7 @@ const fleetWith = (chaserPorts, chaserMono = 35) => {
   chaser.resources = chaser.resources.map((resource) => (resource.name === "MonoPropellant" ? { ...resource, amount: chaserMono } : resource));
   return fleet;
 };
-const dock = (targetPortId = null) => ({ kind: "dock", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: 1101, targetPortId, landing: null, autoSystems: null, endOfLife: null });
+const dock = (targetPortId = null) => ({ kind: "dock", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: 1101, targetPortId, landing: null, autoSystems: null, endOfLife: null, override: null });
 const request = (change) => ({ type: "brief", requestId: 1, vesselId: 1102, groupId: null, change, codename: null, pinnedStage: null });
 const valid = (message) => assert.equal(parseServerMessage(JSON.stringify({ ...message, protocolVersion: PROTOCOL_VERSION })).ok, true, JSON.stringify(message).slice(0, 200));
 

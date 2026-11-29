@@ -128,11 +128,12 @@ namespace FLTCOM.Core.Landing
     /// <summary>Where to land. Angles in radians, longitude east-positive. The pad and the runway are on the home body.</summary>
     public sealed class LandingTarget
     {
-        public LandingTarget(LandingSiteKind site, double latitude, double longitude)
+        public LandingTarget(LandingSiteKind site, double latitude, double longitude, bool exact = false)
         {
             Site = site;
             Latitude = latitude;
             Longitude = longitude;
+            Exact = exact;
         }
 
         public LandingSiteKind Site { get; }
@@ -141,19 +142,25 @@ namespace FLTCOM.Core.Landing
 
         public double Longitude { get; }
 
+        /// <summary>
+        /// Land on this very spot even when it is steep or cramped, instead of the level ground the surface analyser
+        /// picks round it.
+        /// </summary>
+        public bool Exact { get; }
+
         /// <summary>KSC launch pad, the stock position MechJeb ships in LandingSites.cfg.</summary>
         public static LandingTarget LaunchPad { get; } = new LandingTarget(LandingSiteKind.LaunchPad, Angles.ToRadians(-0.09694444), Angles.ToRadians(-74.5575));
 
         /// <summary>Middle of the KSC runway, between the two threshold points in MechJeb's LandingSites.cfg.</summary>
         public static LandingTarget Runway { get; } = new LandingTarget(LandingSiteKind.Runway, Angles.ToRadians(-0.0493916), Angles.ToRadians(-74.60864));
 
-        public static LandingTarget At(double latitude, double longitude) => new LandingTarget(LandingSiteKind.Custom, latitude, longitude);
+        public static LandingTarget At(double latitude, double longitude, bool exact = false) => new LandingTarget(LandingSiteKind.Custom, latitude, longitude, exact);
 
-        public static LandingTarget Of(LandingSiteKind site, double latitude, double longitude) => site switch
+        public static LandingTarget Of(LandingSiteKind site, double latitude, double longitude, bool exact = false) => site switch
         {
             LandingSiteKind.LaunchPad => LaunchPad,
             LandingSiteKind.Runway => Runway,
-            _ => At(latitude, longitude),
+            _ => At(latitude, longitude, exact),
         };
 
         public string Describe() => Site switch
@@ -171,10 +178,17 @@ namespace FLTCOM.Core.Landing
     /// <summary>
     /// The vessel as the descent sees it. SI units: kg, N, m^2. Drag areas are drag coefficient times area, so the drag
     /// force is 0.5 * density * airspeed^2 * area. ChuteArea is what the parachutes add once fully open.
+    /// <see cref="Thrust"/> is every stage the braking will burn; <see cref="MaxThrust"/> the one burning now.
     /// </summary>
     public sealed class LandingCraft
     {
         public LandingCraft(double mass, double dragArea, double maxThrust, double chuteArea = 0, double chuteDeployAltitude = 1000, double exhaustVelocity = 0)
+            : this(mass, dragArea, maxThrust, chuteArea, chuteDeployAltitude, exhaustVelocity, StagedThrust.Constant(mass, maxThrust))
+        {
+        }
+
+        /// <param name="maxThrust">The engines burning now, which may push while <paramref name="thrust"/> still waits on a staging.</param>
+        public LandingCraft(double mass, double dragArea, double maxThrust, double chuteArea, double chuteDeployAltitude, double exhaustVelocity, StagedThrust thrust)
         {
             Mass = mass;
             DragArea = dragArea;
@@ -182,7 +196,12 @@ namespace FLTCOM.Core.Landing
             ChuteArea = chuteArea;
             ChuteDeployAltitude = chuteDeployAltitude;
             ExhaustVelocity = exhaustVelocity;
+            Thrust = thrust;
         }
+
+        /// <summary>The vessel burning <paramref name="thrust"/> stage by stage: its mass and its engines now are the stack's.</summary>
+        public static LandingCraft Staged(StagedThrust thrust, double dragArea, double chuteArea = 0, double chuteDeployAltitude = 1000) =>
+            new LandingCraft(thrust.Mass, dragArea, thrust.Thrust, chuteArea, chuteDeployAltitude, thrust.Stages.Count > 0 ? thrust.Stages[0].ExhaustVelocity : 0, thrust);
 
         public double Mass { get; }
 
@@ -202,8 +221,17 @@ namespace FLTCOM.Core.Landing
         /// <summary>Engine exhaust speed in m/s, for the mass a burn leaves; zero when unknown.</summary>
         public double ExhaustVelocity { get; }
 
-        public LandingCraft AfterBurn(double deltaV) =>
-            ExhaustVelocity > 0 ? new LandingCraft(Mass * Math.Exp(-deltaV / ExhaustVelocity), DragArea, MaxThrust, ChuteArea, ChuteDeployAltitude, ExhaustVelocity) : this;
+        /// <summary>The thrust the vessel will have while it stops, stage after stage.</summary>
+        public StagedThrust Thrust { get; }
+
+        public LandingCraft AfterBurn(double deltaV)
+        {
+            if (!Thrust.Unlimited && Thrust.Stages.Count > 0)
+            {
+                return Staged(Thrust.After(deltaV), DragArea, ChuteArea, ChuteDeployAltitude);
+            }
+            return ExhaustVelocity > 0 ? new LandingCraft(Mass * Math.Exp(-deltaV / ExhaustVelocity), DragArea, MaxThrust, ChuteArea, ChuteDeployAltitude, ExhaustVelocity) : this;
+        }
     }
 
     /// <summary>
@@ -212,7 +240,7 @@ namespace FLTCOM.Core.Landing
     /// </summary>
     public sealed class LandingContext
     {
-        public LandingContext(LandingBody body, double mass, double dragArea, double chuteArea, double chuteDeployAltitude, double targetAltitude, bool homeBody)
+        public LandingContext(LandingBody body, double mass, double dragArea, double chuteArea, double chuteDeployAltitude, double targetAltitude, bool homeBody, ITerrain? terrain = null, double safeSlope = double.NaN)
         {
             Body = body;
             Mass = mass;
@@ -221,6 +249,8 @@ namespace FLTCOM.Core.Landing
             ChuteDeployAltitude = chuteDeployAltitude;
             TargetAltitude = targetAltitude;
             HomeBody = homeBody;
+            Terrain = terrain;
+            SafeSlope = double.IsNaN(safeSlope) ? Landing.SafeSlope.Default : safeSlope;
         }
 
         public LandingBody Body { get; }
@@ -237,5 +267,11 @@ namespace FLTCOM.Core.Landing
         public double TargetAltitude { get; }
 
         public bool HomeBody { get; }
+
+        /// <summary>The ground around the target, when the game can read it; null leaves the surface analyser out of the plan.</summary>
+        public ITerrain? Terrain { get; }
+
+        /// <summary>Steepest ground this vessel stands on, radians: see <see cref="Landing.SafeSlope"/>.</summary>
+        public double SafeSlope { get; }
     }
 }

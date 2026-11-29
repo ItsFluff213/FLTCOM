@@ -7,7 +7,7 @@ const burn = (label: string, startUt: number): BurnPlan => ({ vesselId: 1, label
 const landing = (patch: Partial<OperationStatus> = {}): OperationStatus => ({
   id: "op-1",
   codename: "IRON LANTERN",
-  change: { kind: "land", altitude: null, periapsis: null, inclination: null, lan: null, body: "Mun", targetVesselId: null, targetPortId: null, landing: { site: "custom", latitude: 6.33 * DEG, longitude: -78.17 * DEG }, autoSystems: null, endOfLife: null },
+  change: { kind: "land", altitude: null, periapsis: null, inclination: null, lan: null, body: "Mun", targetVesselId: null, targetPortId: null, landing: { site: "custom", latitude: 6.33 * DEG, longitude: -78.17 * DEG, exact: null }, autoSystems: null, endOfLife: null, override: null },
   description: "land",
   state: "executing",
   burns: [burn("deorbit", 100), burn("descent", 1000)],
@@ -16,7 +16,7 @@ const landing = (patch: Partial<OperationStatus> = {}): OperationStatus => ({
   note: null,
   landingPrediction: { latitude: 6.331 * DEG, longitude: -78.17 * DEG, ut: 1400 },
   alarm: null,
-  descent: { phase: "brake", altitude: 3200, verticalSpeed: -61.4, miss: 140 },
+  descent: { phase: "brake", altitude: 3200, verticalSpeed: -61.4, miss: 140, terrainFloor: null, stopping: false, touchdown: null },
   ...patch,
 });
 
@@ -31,7 +31,27 @@ describe("descentView", () => {
       target: "6.33 N 78.17 W",
       predicted: "6.33 N 78.17 W",
       miss: "140 m",
+      floor: null,
+      stopping: false,
+      touchdown: null,
+      steepTouchdown: false,
     });
+  });
+
+  it("shows the high ground the braking stays over and a full stop for ground ahead", () => {
+    const view = descentView(landing({ descent: { phase: "brake", altitude: 3200, verticalSpeed: -10, miss: 140, terrainFloor: 2690, stopping: true, touchdown: null } }), 1100);
+    expect(view?.floor).toBe("2.7 km");
+    expect(view?.stopping).toBe(true);
+  });
+
+  it("names the touchdown spot the final descent picked, amber when nothing level was in reach", () => {
+    const touchdown = { choice: "level", latitude: 0, longitude: 0, slope: 1.5 * DEG, limit: 6 * DEG, fromTarget: 420, reach: 1500, room: 150 } as const;
+    const level = descentView(landing({ descent: { phase: "final", altitude: 900, verticalSpeed: -5, miss: 420, terrainFloor: null, stopping: false, touchdown } }), 1100);
+    expect(level?.touchdown).toBe("LEVEL GROUND · 1.5° · 420 m FROM TARGET");
+    expect(level?.steepTouchdown).toBe(false);
+    const least = descentView(landing({ descent: { phase: "final", altitude: 900, verticalSpeed: -5, miss: 30, terrainFloor: null, stopping: false, touchdown: { ...touchdown, choice: "least", slope: 9 * DEG, fromTarget: 1200 } } }), 1100);
+    expect(least?.touchdown).toBe("LEAST STEEP · 9.0° · 1.2 km FROM TARGET");
+    expect(least?.steepTouchdown).toBe(true);
   });
 
   it("names the deorbit burn before the descent has a reading", () => {

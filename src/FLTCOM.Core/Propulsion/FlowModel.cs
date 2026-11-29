@@ -46,8 +46,17 @@ namespace FLTCOM.Core.Propulsion
     /// <summary>Vacuum engine figures. Thrust in kN, Isp in seconds, G the engine's own g constant.</summary>
     public sealed class FlowEngine
     {
-        public FlowEngine(double maxThrust, double minThrust, double ispVacuum, double g, bool throttleLocked, IReadOnlyList<FlowPropellant> propellants)
+        /// <param name="thrustLimit">The engine's thrust limiter, 0 to 1: it scales the thrust and the fuel flow alike.</param>
+        /// <param name="fires">
+        /// The engine will push: burning now, or lit by a staging still to come. An engine shut down, or spent in a stage
+        /// already gone through, draws no fuel and adds no thrust.
+        /// </param>
+        /// <param name="ispAtBody">Isp in the air where it will burn; zero for vacuum. The fuel flow stays the vacuum one, so thrust falls with it.</param>
+        public FlowEngine(double maxThrust, double minThrust, double ispVacuum, double g, bool throttleLocked, IReadOnlyList<FlowPropellant> propellants, double thrustLimit = 1, bool fires = true, double ispAtBody = 0)
         {
+            ThrustLimit = Math.Max(0, Math.Min(1, thrustLimit));
+            Fires = fires;
+            IspAtBody = ispAtBody > 0 ? ispAtBody : ispVacuum;
             MaxThrust = maxThrust;
             MinThrust = minThrust;
             IspVacuum = ispVacuum;
@@ -67,6 +76,12 @@ namespace FLTCOM.Core.Propulsion
         public bool ThrottleLocked { get; }
 
         public IReadOnlyList<FlowPropellant> Propellants { get; }
+
+        public double ThrustLimit { get; }
+
+        public bool Fires { get; }
+
+        public double IspAtBody { get; }
     }
 
     /// <summary>

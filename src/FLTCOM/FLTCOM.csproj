@@ -11,7 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <KSPVersionFile Include="." Destination="$(KSPBT_ModRoot)FLTCOM.version" KSP_Version="1.12.5" KSP_Version_Min="1.12.5" KSP_Version_Max="1.12.5" />
+    <KSPVersionFile Include="FLTCOM.version.template" Destination="$(KSPBT_ModRoot)FLTCOM.version" URL="https://github.com/ItsFluff213/FLTCOM/releases/latest/download/FLTCOM.version" Download="https://github.com/ItsFluff213/FLTCOM/releases/latest" KSP_Version="1.12.5" KSP_Version_Min="1.12.5" KSP_Version_Max="1.12.5" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 14,
+  "protocolVersion": 19,
   "type": "fleet",
   "seq": 0,
   "ut": 5184000,
@@ -912,7 +912,89 @@
         "body": "Mun",
         "latitude": 0.05585053606381855,
         "longitude": -0.9023352232810684
+      },
+      {
+        "id": "vessel:1111",
+        "name": "Mun Base Prime",
+        "kind": "vessel",
+        "body": "Mun",
+        "latitude": 0.06021385919380437,
+        "longitude": -0.8936085770210968
+      },
+      {
+        "id": "vessel:1112",
+        "name": "Mun Rover 1",
+        "kind": "vessel",
+        "body": "Mun",
+        "latitude": 0.05061454830783556,
+        "longitude": -0.9128071987930343
+      },
+      {
+        "id": "vessel:1113",
+        "name": "KSC Rover",
+        "kind": "vessel",
+        "body": "Kerbin",
+        "latitude": -0.005585053606381855,
+        "longitude": -1.2952088379049917
       }
     ]
-  }
+  },
+  "comms": {
+    "stations": [
+      {
+        "id": "station:KSC",
+        "name": "Kerbal Space Center",
+        "body": "Kerbin",
+        "latitude": -0.0016964600329384882,
+        "longitude": -1.3012773477141761,
+        "altitude": 70
+      },
+      {
+        "id": "station:Baikerbanur",
+        "name": "Baikerbanur",
+        "body": "Kerbin",
+        "latitude": 0.3606461099858483,
+        "longitude": -2.555528544062617,
+        "altitude": 430
+      }
+    ],
+    "links": [
+      {
+        "from": "vessel:1101",
+        "to": "station:KSC",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1103",
+        "to": "vessel:1201",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1105",
+        "to": "station:KSC",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1201",
+        "to": "station:KSC",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1202",
+        "to": "station:Baikerbanur",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1203",
+        "to": "station:KSC",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1204",
+        "to": "station:Baikerbanur",
+        "strength": 0.46
+      }
+    ]
+  },
+  "scanSat": false
 }

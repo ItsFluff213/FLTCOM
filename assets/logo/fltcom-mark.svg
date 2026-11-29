@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="FLTCOM">
+  <rect width="512" height="512" rx="104" fill="#101112"/>
+  <g fill="none" stroke="#8b8e8b" stroke-width="14" stroke-linecap="round">
+    <path d="M256 34v44M256 434v44M34 256h44M434 256h44"/>
+  </g>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#343638" stroke-width="10"/>
+  <g transform="translate(256 256) rotate(-24)">
+    <path d="M-196 0A196 70 0 0 1 196 0" fill="none" stroke="#ffb000" stroke-width="22" stroke-linecap="round" opacity=".55"/>
+    <circle r="84" fill="#b7c8b8"/>
+    <path d="M-84 0a84 84 0 0 0 168 0a84 30 0 0 1 -168 0z" fill="#8fa391" transform="rotate(24)"/>
+    <path d="M-196 0A196 70 0 0 0 196 0" fill="none" stroke="#ffb000" stroke-width="22" stroke-linecap="round"/>
+    <circle cx="139" cy="49" r="27" fill="#39ff88" stroke="#101112" stroke-width="10"/>
+  </g>
+</svg>

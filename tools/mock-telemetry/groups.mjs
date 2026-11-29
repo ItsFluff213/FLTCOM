@@ -121,7 +121,7 @@ export function planGroupBriefing(fleet, request, group, nextId) {
     description: `${request.change.kind.replace(/([A-Z])/g, " $1").toLowerCase()} · ${ships} ship${ships === 1 ? "" : "s"} · ${burns.length} burns over ${span(burns.length ? burns.at(-1).startUt + burns.at(-1).duration - fleet.ut : 0)}`,
     burns, requiredDeltaV: required, availableDeltaV: available, margin: required > 0 ? (available - required) / required : null,
     stages, contingencies, canApprove, error: plans.length === 0 ? `${group.name.toUpperCase()} HAS NO SHIP THAT CAN FLY` : null, porkchop: null,
-    stagePlan: plans.flatMap((plan) => plan.single.stagePlan), autoActions: plans.flatMap((plan) => plan.single.autoActions), deployment: null,
+    stagePlan: plans.flatMap((plan) => plan.single.stagePlan), autoActions: plans.flatMap((plan) => plan.single.autoActions), deployment: null, siteCheck: null, approach: null,
   };
   return { briefing, slots, periods: new Map(plans.map((plan) => [plan.vessel.id, plan.period])) };
 }

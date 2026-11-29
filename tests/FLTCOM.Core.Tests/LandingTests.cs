@@ -44,7 +44,7 @@ namespace FLTCOM.Core.Tests
             StateVector s = orbit.StateAt(plan.BurnUt);
             Vector3d velocity = s.Velocity + s.Prograde * plan.Prograde + s.Normal * plan.Normal + s.RadialOut * plan.Radial;
             mass /= Math.Exp(plan.DeorbitDeltaV / (isp * G0));
-            var guide = new LandingGuide(body, target, ground, 0, 0, 1000, 20);
+            var guide = new LandingGuide(body, target, ground, 0, 0, 1000, 20, Terrain.Level(ground), SafeSlope.Default, null);
 
             Touchdown t = Fly(body, guide, s.Position, velocity, plan.BurnUt, mass, thrust, isp, ground, target);
             _out.WriteLine($"touchdown {t.Speed:0.00} m/s, {t.Distance:0} m from the target, correction {guide.CorrectionSpent:0.0} m/s, fuel left {t.Mass:0} kg");
@@ -143,15 +143,14 @@ namespace FLTCOM.Core.Tests
             Assert.Equal(LandingSiteKind.LaunchPad, new OrbitChange(OrbitChangeKind.Land).Landing!.Site);
         }
 
-        internal static VesselTask MunLander(double fuelTonnes)
+        internal static VesselTask MunLander(double fuelTonnes, double thrust = 20, ITerrain? terrain = null)
         {
             const double dry = 1.5;
-            const double thrust = 20;
             const double ve = 320 * G0;
             double start = dry + fuelTonnes;
             var stage = new StageDeltaV(0, start, dry, thrust, ve * Math.Log(start / dry), fuelTonnes / (thrust / ve));
             OrbitElements orbit = OrbitElements.Circular(MunBody.GravParameter, MunBody.Radius + 20_000, Angles.ToRadians(6), 0);
-            var context = new LandingContext(Mun, start * 1000, 0, 0, 1000, 1_500, homeBody: false);
+            var context = new LandingContext(Mun, start * 1000, 0, 0, 1000, 1_500, homeBody: false, terrain);
             return new VesselTask("v-1", "Lander", MunBody, orbit, new[] { stage }, landing: context);
         }
 
@@ -169,6 +168,38 @@ namespace FLTCOM.Core.Tests
             public double Distance { get; }
 
             public double Mass { get; }
+        }
+
+        [Fact]
+        public void AnEngineThatFlamesOutWhileBrakingGetsAPlainZeroThrottle()
+        {
+            LandingBody body = Mun;
+            LandingTarget target = LandingTarget.At(Angles.ToRadians(3), Angles.ToRadians(40));
+            const double ground = 1_500;
+            const double thrust = 20_000;
+            const double isp = 320;
+            double mass = 3_000;
+            OrbitElements orbit = OrbitElements.Circular(body.Mu, body.Radius + 20_000, Angles.ToRadians(6), 0);
+            LandingPlan plan = LandingPlanner.Plan(body, new LandingCraft(mass, 0, thrust, exhaustVelocity: isp * G0), orbit, target, ground, 100);
+            StateVector s = orbit.StateAt(plan.BurnUt);
+            Vector3d x = s.Position;
+            Vector3d v = s.Velocity + s.Prograde * plan.Prograde + s.Normal * plan.Normal + s.RadialOut * plan.Radial;
+            var guide = new LandingGuide(body, target, ground, 0, 0, 1000, 20, Terrain.Level(ground), SafeSlope.Default, null);
+            Vector3d forward = v.Normalized * -1;
+            double ut = plan.BurnUt;
+            for (int i = 0; i < 100_000 && guide.Phase != LandingPhase.Brake; i++)
+            {
+                LandingCommand c = guide.Step(new LandingInput(ut, x, v, mass, thrust, forward, ground, false, false));
+                forward = c.Direction;
+                (x, v) = Rk4(body, x, v, c.Direction * (c.Throttle * thrust / mass), 0.2, 0, 0);
+                ut += 0.2;
+            }
+            Assert.Equal(LandingPhase.Brake, guide.Phase);
+
+            LandingCommand dry = guide.Step(new LandingInput(ut, x, v, mass, 0, forward, ground, false, false));
+
+            Assert.Equal(0, dry.Throttle);
+            Assert.False(double.IsNaN(dry.Direction.Magnitude), "direction is NaN");
         }
 
         private static Touchdown Fly(LandingBody body, LandingGuide guide, Vector3d x, Vector3d v, double ut, double mass, double thrust, double isp, double ground, LandingTarget target)

@@ -54,6 +54,27 @@ namespace FLTCOM
             }
         }
 
+        /// <summary>Opens a new CSV under PluginData/<paramref name="folderName"/> for one flight, or null when the folder cannot be written.</summary>
+        public static StreamWriter? OpenFlightLog(string folderName, string vesselName, out string fileName)
+        {
+            string safe = vesselName;
+            foreach (char bad in Path.GetInvalidFileNameChars())
+            {
+                safe = safe.Replace(bad, '_');
+            }
+            fileName = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + safe + ".csv";
+            try
+            {
+                string folder = Path.Combine(PluginData, folderName);
+                Directory.CreateDirectory(folder);
+                return new StreamWriter(Path.Combine(folder, fileName), false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
         public static void StartLog()
         {
             lock (LogLock)

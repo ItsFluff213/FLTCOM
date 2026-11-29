@@ -3,7 +3,7 @@
   "$id": "https://github.com/ItsFluff213/FLTCOM/protocol/fltcom.schema.json",
   "title": "FLTCOM wire protocol",
   "description": "Messages between the FLTCOM plugin and the browser display, one JSON object per WebSocket text frame. Every property is always present; absence is null. Distances in meters, angles in radians, times in seconds of universal time. Bump x-protocolVersion on every change: the display and the plugin ship together, so versions must match exactly.",
-  "x-protocolVersion": 14,
+  "x-protocolVersion": 19,
   "x-maxDepth": 64,
   "$defs": {
     "ServerMessage": {
@@ -16,7 +16,9 @@
         { "$ref": "#/$defs/Bye" },
         { "$ref": "#/$defs/BriefingMessage" },
         { "$ref": "#/$defs/Missions" },
-        { "$ref": "#/$defs/GroupRoster" }
+        { "$ref": "#/$defs/GroupRoster" },
+        { "$ref": "#/$defs/ReliefTile" },
+        { "$ref": "#/$defs/ScanCoverage" }
       ],
       "discriminator": { "propertyName": "type" },
       "x-messages": true
@@ -31,7 +33,8 @@
         { "$ref": "#/$defs/Scrub" },
         { "$ref": "#/$defs/Resume" },
         { "$ref": "#/$defs/Answer" },
-        { "$ref": "#/$defs/GroupEdit" }
+        { "$ref": "#/$defs/GroupEdit" },
+        { "$ref": "#/$defs/SurfaceRequest" }
       ],
       "discriminator": { "propertyName": "type" },
       "x-messages": true
@@ -61,9 +64,11 @@
         "activeVesselId": { "anyOf": [{ "type": "integer", "format": "uint32" }, { "type": "null" }], "description": "The vessel the player flies, null outside flight." },
         "bodies": { "type": "array", "items": { "$ref": "#/$defs/Body" }, "x-uniqueBy": "name" },
         "vessels": { "type": "array", "items": { "$ref": "#/$defs/Vessel" }, "x-uniqueBy": "id" },
-        "markers": { "anyOf": [{ "$ref": "#/$defs/MarkerList" }, { "type": "null" }], "description": "The game's own surface markers on every body. Sent when they change and again every few seconds; null in between, when the display keeps the last list it got." }
+        "markers": { "anyOf": [{ "$ref": "#/$defs/MarkerList" }, { "type": "null" }], "description": "The game's own surface markers on every body. Sent when they change and again every few seconds; null in between, when the display keeps the last list it got." },
+        "comms": { "anyOf": [{ "$ref": "#/$defs/CommsNetwork" }, { "type": "null" }], "description": "The links each vessel's signal takes home, and the ground stations they end at. Null when CommNet is off in the game's settings; the display then has no comms layer." },
+        "scanSat": { "type": "boolean", "description": "True while SCANsat is installed and FLTCOM can read its maps. The display then masks surface relief with scanCoverage." }
       },
-      "required": ["protocolVersion", "type", "seq", "ut", "warpRate", "activeVesselId", "bodies", "vessels", "markers"],
+      "required": ["protocolVersion", "type", "seq", "ut", "warpRate", "activeVesselId", "bodies", "vessels", "markers", "comms", "scanSat"],
       "additionalProperties": false
     },
     "Pong": {
@@ -445,9 +450,23 @@
         "porkchop": { "anyOf": [{ "$ref": "#/$defs/PorkchopPlot" }, { "type": "null" }], "description": "The transfer windows searched for a transfer between planets, null otherwise." },
         "stagePlan": { "type": "array", "items": { "$ref": "#/$defs/StagePlanLine" }, "description": "What each stage of each vessel does and when it fires in this operation, next stage first." },
         "autoActions": { "type": "array", "items": { "$ref": "#/$defs/AutoAction" }, "description": "Every automatic action the operation will take: staging, landing gear, fairings, panels." },
-        "deployment": { "anyOf": [{ "$ref": "#/$defs/Deployment" }, { "type": "null" }], "description": "The payloads, releases and carrier return of a constellation deployment, null otherwise." }
+        "deployment": { "anyOf": [{ "$ref": "#/$defs/Deployment" }, { "type": "null" }], "description": "The payloads, releases and carrier return of a constellation deployment, null otherwise." },
+        "siteCheck": { "anyOf": [{ "$ref": "#/$defs/SiteCheck" }, { "type": "null" }], "description": "For a landing: the surface analyser's read of the ground round the requested spot and the spot it picks. Null for every other briefing, and when the game cannot read the terrain." },
+        "approach": { "anyOf": [{ "$ref": "#/$defs/DirectApproach" }, { "type": "null" }], "description": "For a landing straight from an orbit around another body: its cost against capturing first, and how fast it comes in. Null for every other briefing." }
       },
-      "required": ["protocolVersion", "type", "requestId", "operationId", "codename", "vesselId", "groupId", "change", "description", "burns", "requiredDeltaV", "availableDeltaV", "margin", "stages", "contingencies", "canApprove", "error", "porkchop", "stagePlan", "autoActions", "deployment"],
+      "required": ["protocolVersion", "type", "requestId", "operationId", "codename", "vesselId", "groupId", "change", "description", "burns", "requiredDeltaV", "availableDeltaV", "margin", "stages", "contingencies", "canApprove", "error", "porkchop", "stagePlan", "autoActions", "deployment", "siteCheck", "approach"],
+      "additionalProperties": false
+    },
+    "DirectApproach": {
+      "description": "A landing flown straight from an orbit around another body, weighed against a transfer into low orbit and a landing from there.",
+      "type": "object",
+      "properties": {
+        "body": { "type": "string", "description": "The body landed on." },
+        "arrivalSpeed": { "type": "number", "x-unit": "m/s", "description": "Speed at the target height on the aimed pass, before braking." },
+        "deltaV": { "type": "number", "x-unit": "m/s", "description": "The whole direct landing: transfer, landing aim, braking and descent reserves." },
+        "captureDeltaV": { "anyOf": [{ "type": "number", "x-unit": "m/s" }, { "type": "null" }], "description": "A transfer into the standard low orbit, a deorbit and the same descent; null when that cannot be planned." }
+      },
+      "required": ["body", "arrivalSpeed", "deltaV", "captureDeltaV"],
       "additionalProperties": false
     },
     "PorkchopPlot": {
@@ -490,19 +509,20 @@
         "periapsis": { "anyOf": [{ "type": "number", "x-unit": "m" }, { "type": "null" }], "description": "Target periapsis above sea level for launch, null for a circular orbit at altitude; otherwise null." },
         "inclination": { "anyOf": [{ "type": "number", "x-unit": "rad" }, { "type": "null" }], "description": "Target inclination for changeInclination and launch, where null flies due east; for deployConstellation, the ring's inclination from 0 to 180 degrees, where null or 0 is the equatorial ring; otherwise null." },
         "lan": { "anyOf": [{ "type": "number", "x-unit": "rad" }, { "type": "null" }], "description": "Longitude of the ascending node for launch: the launch then waits for the site to pass under that plane. For deployConstellation, the ring's ascending node, null meaning 0. Needs an inclination. Otherwise null." },
-        "body": { "anyOf": [{ "type": "string" }, { "type": "null" }], "description": "The body a transfer flies to, by name; the orbit there is circular at altitude, inclined by inclination when that is set. Otherwise null." },
+        "body": { "anyOf": [{ "type": "string" }, { "type": "null" }], "description": "The body a transfer flies to, by name; the orbit there is circular at altitude, inclined by inclination when that is set. For land, the body to land on straight from an orbit around another body, with no capture orbit; null lands on the body the vessel orbits. Otherwise null." },
         "targetVesselId": { "anyOf": [{ "type": "integer", "format": "uint32" }, { "type": "null" }], "description": "The vessel a rendezvous meets, by persistentId; otherwise null." },
         "targetPortId": { "anyOf": [{ "type": "integer", "format": "uint32" }, { "type": "null" }], "description": "The docking port on the target that a rendezvous reserves, by part persistentId; null reserves the whole target vessel. Otherwise null." },
         "landing": { "anyOf": [{ "$ref": "#/$defs/LandingTarget" }, { "type": "null" }], "description": "Where land touches down; null for every other kind." },
         "autoSystems": { "anyOf": [{ "type": "boolean" }, { "type": "null" }], "description": "true or null: FLTCOM stages in every burn and works landing gear, fairings, solar panels, antennas and radiators. false: it stages only where it did before (ascent, landing, a flamed-out node burn) and touches nothing else." },
-        "endOfLife": { "anyOf": [{ "$ref": "#/$defs/EndOfLife" }, { "type": "null" }], "description": "What a deployConstellation's transfer stage does once its satellites are out; null picks burnUp where the body has air and the delta-v suffices, otherwise park. Null for every other kind." }
+        "endOfLife": { "anyOf": [{ "$ref": "#/$defs/EndOfLife" }, { "type": "null" }], "description": "What a deployConstellation's transfer stage does once its satellites are out; null picks burnUp where the body has air and the delta-v suffices, otherwise park. Null for every other kind." },
+        "override": { "anyOf": [{ "type": "boolean" }, { "type": "null" }], "description": "true lets the player approve a plan with red contingencies: they show as amber, prefixed overridden, and FLTCOM raises no crash alarms for that operation. null or false: a red contingency blocks approval." }
       },
-      "required": ["kind", "altitude", "periapsis", "inclination", "lan", "body", "targetVesselId", "targetPortId", "landing", "autoSystems", "endOfLife"],
+      "required": ["kind", "altitude", "periapsis", "inclination", "lan", "body", "targetVesselId", "targetPortId", "landing", "autoSystems", "endOfLife", "override"],
       "additionalProperties": false
     },
     "ChangeKind": {
       "type": "string",
-      "description": "raiseApoapsis: raise every apoapsis by altitude metres. spreadEvenly: one circular orbit at altitude with the vessels equally spaced around it. launch: fly a vessel on the launch pad to orbit. transfer: fly one vessel to a circular orbit at altitude around body, at inclination there when set. rendezvous: close on targetVesselId and hold within 50 m. dock: rendezvous, then dock with RCS to targetPortId, or the best free port when it is null. land: deorbit and touch down at landing. deployConstellation: release every payload of the carrier onto one circle at altitude around the body it orbits, in the plane set by inclination and lan (equatorial when inclination is null), evenly spaced, then bring the carrier home.",
+      "description": "raiseApoapsis: raise every apoapsis by altitude metres. spreadEvenly: one circular orbit at altitude with the vessels equally spaced around it. launch: fly a vessel on the launch pad to orbit. transfer: fly one vessel to a circular orbit at altitude around body, at inclination there when set. rendezvous: close on targetVesselId and hold within 50 m. dock: rendezvous, then dock with RCS to targetPortId, or the best free port when it is null. land: deorbit and touch down at landing, or, with body set to another body, fly there and land with no capture orbit. deployConstellation: release every payload of the carrier onto one circle at altitude around the body it orbits, in the plane set by inclination and lan (equatorial when inclination is null), evenly spaced, then bring the carrier home.",
       "enum": ["circularize", "changeApoapsis", "changePeriapsis", "changeInclination", "circularOrbit", "standardLowOrbit", "raiseApoapsis", "spreadEvenly", "launch", "transfer", "rendezvous", "dock", "land", "deployConstellation"]
     },
     "LandingTarget": {
@@ -511,9 +531,10 @@
       "properties": {
         "site": { "$ref": "#/$defs/LandingSite" },
         "latitude": { "type": "number", "x-unit": "rad" },
-        "longitude": { "type": "number", "x-unit": "rad", "description": "East-positive." }
+        "longitude": { "type": "number", "x-unit": "rad", "description": "East-positive." },
+        "exact": { "anyOf": [{ "type": "boolean" }, { "type": "null" }], "description": "true lands on latitude and longitude even when the ground there is steep or cramped. null or false: the plan aims at the spot the surface analyser picks, and the final descent picks again among the level ground within reach." }
       },
-      "required": ["site", "latitude", "longitude"],
+      "required": ["site", "latitude", "longitude", "exact"],
       "additionalProperties": false
     },
     "MarkerList": {
@@ -538,6 +559,97 @@
       "required": ["id", "name", "kind", "body", "latitude", "longitude"],
       "additionalProperties": false
     },
+    "CommsNetwork": {
+      "type": "object",
+      "properties": {
+        "stations": { "type": "array", "items": { "$ref": "#/$defs/GroundStation" }, "x-uniqueBy": "id" },
+        "links": { "type": "array", "items": { "$ref": "#/$defs/CommsLink" } }
+      },
+      "required": ["stations", "links"],
+      "additionalProperties": false
+    },
+    "GroundStation": {
+      "description": "A CommNet ground station, such as the KSC dish.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "station:<node name>, the key links use." },
+        "name": { "type": "string" },
+        "body": { "type": "string" },
+        "latitude": { "type": "number", "x-unit": "rad" },
+        "longitude": { "type": "number", "x-unit": "rad", "description": "East-positive, in (-π, π]." },
+        "altitude": { "type": "number", "x-unit": "m", "description": "Above sea level." }
+      },
+      "required": ["id", "name", "body", "latitude", "longitude", "altitude"],
+      "additionalProperties": false
+    },
+    "CommsLink": {
+      "description": "One hop of a control path. Each pair of nodes appears once, whichever way the signal runs.",
+      "type": "object",
+      "properties": {
+        "from": { "type": "string", "description": "vessel:<vessel id> or station:<node name>." },
+        "to": { "type": "string" },
+        "strength": { "type": "number", "x-unit": "1", "description": "Signal strength of the hop, 0 to 1." }
+      },
+      "required": ["from", "to", "strength"],
+      "additionalProperties": false
+    },
+    "ReliefTileKey": {
+      "description": "A square of terrain samples. Level L splits the body into 2^(L+1) columns and 2^L rows of tiles; x counts east from 180 W, y south from the north pole.",
+      "type": "object",
+      "properties": {
+        "level": { "type": "integer", "format": "uint32" },
+        "x": { "type": "integer", "format": "uint32" },
+        "y": { "type": "integer", "format": "uint32" }
+      },
+      "required": ["level", "x", "y"],
+      "additionalProperties": false
+    },
+    "SurfaceRequest": {
+      "description": "The display shows a body's surface map and wants these relief tiles, coarsest first. Each request replaces the last; the server also answers with scanCoverage while SCANsat is readable, at most every few seconds per body.",
+      "type": "object",
+      "properties": {
+        "protocolVersion": { "type": "integer", "format": "int32" },
+        "type": { "const": "surfaceRequest" },
+        "body": { "type": "string" },
+        "tiles": { "type": "array", "items": { "$ref": "#/$defs/ReliefTileKey" } }
+      },
+      "required": ["protocolVersion", "type", "body", "tiles"],
+      "additionalProperties": false
+    },
+    "ReliefTile": {
+      "description": "Terrain heights of one tile, sampled from the game at cell centres.",
+      "type": "object",
+      "properties": {
+        "protocolVersion": { "type": "integer", "format": "int32" },
+        "type": { "const": "relief" },
+        "body": { "type": "string" },
+        "level": { "type": "integer", "format": "uint32" },
+        "x": { "type": "integer", "format": "uint32" },
+        "y": { "type": "integer", "format": "uint32" },
+        "width": { "type": "integer", "format": "uint32" },
+        "height": { "type": "integer", "format": "uint32" },
+        "minAltitude": { "type": "number", "x-unit": "m", "description": "Lowest sample. Below sea level is negative; oceans are not flattened." },
+        "maxAltitude": { "type": "number", "x-unit": "m" },
+        "heights": { "type": "string", "description": "Base64 of width × height little-endian uint16, row by row from the north-west corner. 0 is minAltitude, 65535 is maxAltitude." }
+      },
+      "required": ["protocolVersion", "type", "body", "level", "x", "y", "width", "height", "minAltitude", "maxAltitude", "heights"],
+      "additionalProperties": false
+    },
+    "ScanCoverage": {
+      "description": "Where SCANsat's altimetry has mapped a body, one bit per degree cell.",
+      "type": "object",
+      "properties": {
+        "protocolVersion": { "type": "integer", "format": "int32" },
+        "type": { "const": "scanCoverage" },
+        "body": { "type": "string" },
+        "width": { "type": "integer", "format": "uint32", "description": "Cells around, 360." },
+        "height": { "type": "integer", "format": "uint32", "description": "Cells from pole to pole, 180." },
+        "fraction": { "type": "number", "x-unit": "1", "description": "Share of cells mapped, 0 to 1." },
+        "cells": { "type": "string", "description": "Base64 bitmask, row by row from the north pole, each row east from 180 W. Bit i is byte i/8, bit i%8 counting from the low bit; 1 is mapped." }
+      },
+      "required": ["protocolVersion", "type", "body", "width", "height", "fraction", "cells"],
+      "additionalProperties": false
+    },
     "SurfaceMarkerKind": {
       "type": "string",
       "description": "waypoint: a custom waypoint the player placed. contract: a contract's waypoint. flag: a planted flag. vessel: a landed or splashed vessel. site: the launch pad or the runway on the home planet, with id site:launchPad or site:runway.",
@@ -546,6 +658,41 @@
     "LandingSite": {
       "type": "string",
       "enum": ["launchPad", "runway", "custom"]
+    },
+    "SiteCheck": {
+      "description": "The surface analyser's read of a landing target, from terrain heights on a grid round it. slope is the steepest ground within footprint of the spot; above limit a lander may tip or slide. room and area say how much level ground surrounds it.",
+      "type": "object",
+      "properties": {
+        "latitude": { "type": "number", "x-unit": "rad", "description": "The requested spot." },
+        "longitude": { "type": "number", "x-unit": "rad", "description": "East-positive." },
+        "slope": { "type": "number", "x-unit": "rad", "description": "Steepest ground within footprint of the spot, from the horizontal." },
+        "limit": { "type": "number", "x-unit": "rad", "description": "Steepest ground this vessel lands on: half the angle it tips over at, from its legs and centre of mass, at most 8 degrees; 5 degrees when its stance cannot be read." },
+        "footprint": { "type": "number", "x-unit": "m", "description": "Radius around a spot that its slope covers: the touchdown scatter of the final descent." },
+        "searchRadius": { "type": "number", "x-unit": "m", "description": "How far the analyser looked for level ground." },
+        "room": { "type": "number", "x-unit": "m", "description": "Radius of level ground round the requested spot, up to 150 m; 0 when it is steep." },
+        "area": { "type": "number", "x-unit": "1", "description": "Square metres: size of the stretch of level ground the requested spot lies in; 0 when it is steep." },
+        "flatSpot": { "anyOf": [{ "$ref": "#/$defs/FlatSpot" }, { "type": "null" }], "description": "The spot the analyser picks when it is not the requested one: level ground near a steep target, or roomier level ground near a cramped one. Null when the requested spot wins or nothing level is within searchRadius." },
+        "aimedAtFlatSpot": { "type": "boolean", "description": "true when the plan lands on flatSpot instead of the requested spot, because the request did not ask for the exact spot." },
+        "reason": { "type": "string", "description": "Why the plan lands where it does, in one line." },
+        "rule": { "type": "string", "description": "How the analyser weighs flatness, distance and room, in one line." }
+      },
+      "required": ["latitude", "longitude", "slope", "limit", "footprint", "searchRadius", "room", "area", "flatSpot", "aimedAtFlatSpot", "reason", "rule"],
+      "additionalProperties": false
+    },
+    "FlatSpot": {
+      "description": "Level ground the surface analyser prefers to the requested spot.",
+      "type": "object",
+      "properties": {
+        "latitude": { "type": "number", "x-unit": "rad" },
+        "longitude": { "type": "number", "x-unit": "rad", "description": "East-positive." },
+        "slope": { "type": "number", "x-unit": "rad", "description": "Steepest ground within footprint of this spot." },
+        "distance": { "type": "number", "x-unit": "m", "description": "Along the ground from the requested spot." },
+        "bearing": { "type": "number", "x-unit": "rad", "description": "From the requested spot, clockwise from north." },
+        "room": { "type": "number", "x-unit": "m", "description": "Radius of level ground round this spot, up to 150 m." },
+        "area": { "type": "number", "x-unit": "1", "description": "Square metres: size of the stretch of level ground this spot lies in." }
+      },
+      "required": ["latitude", "longitude", "slope", "distance", "bearing", "room", "area"],
+      "additionalProperties": false
     },
     "LandingPrediction": {
       "description": "Where and when the descent is predicted to touch down.",
@@ -739,10 +886,34 @@
         "phase": { "$ref": "#/$defs/DescentPhase" },
         "altitude": { "type": "number", "x-unit": "m" },
         "verticalSpeed": { "type": "number", "x-unit": "m/s", "description": "Negative while coming down." },
-        "miss": { "anyOf": [{ "type": "number", "x-unit": "m" }, { "type": "null" }], "description": "Predicted touchdown to target; null before the first prediction reaches the ground." }
+        "miss": { "anyOf": [{ "type": "number", "x-unit": "m" }, { "type": "null" }], "description": "Predicted touchdown to target; null before the first prediction reaches the ground." },
+        "terrainFloor": { "anyOf": [{ "type": "number", "x-unit": "m" }, { "type": "null" }], "description": "Altitude above sea level the braking stays over, to clear high ground between the vessel and the target; null when none stands in the way." },
+        "stopping": { "type": "boolean", "description": "The braking has turned into a full-thrust stop that holds height or climbs, because the ground ahead comes up before the vessel could stop." },
+        "touchdown": { "anyOf": [{ "$ref": "#/$defs/DescentTouchdown" }, { "type": "null" }], "description": "Where the final descent puts the vessel down, chosen as it begins; null before." }
       },
-      "required": ["phase", "altitude", "verticalSpeed", "miss"],
+      "required": ["phase", "altitude", "verticalSpeed", "miss", "terrainFloor", "stopping", "touchdown"],
       "additionalProperties": false
+    },
+    "DescentTouchdown": {
+      "description": "The touchdown spot the final descent picked from the level ground within its reach.",
+      "type": "object",
+      "properties": {
+        "choice": { "$ref": "#/$defs/TouchdownPick" },
+        "latitude": { "type": "number", "x-unit": "rad" },
+        "longitude": { "type": "number", "x-unit": "rad", "description": "East-positive." },
+        "slope": { "type": "number", "x-unit": "rad", "description": "Steepest ground within the touchdown footprint of the spot." },
+        "limit": { "type": "number", "x-unit": "rad", "description": "Steepest ground this vessel stands on." },
+        "fromTarget": { "type": "number", "x-unit": "m", "description": "Along the ground from the target." },
+        "reach": { "type": "number", "x-unit": "m", "description": "How far the final descent could fly, from the delta-v left." },
+        "room": { "type": "number", "x-unit": "m", "description": "Radius of level ground round the spot, up to 150 m; 0 for least." }
+      },
+      "required": ["choice", "latitude", "longitude", "slope", "limit", "fromTarget", "reach", "room"],
+      "additionalProperties": false
+    },
+    "TouchdownPick": {
+      "type": "string",
+      "description": "target: the target itself is level and best. level: level ground in reach ranks above the target. least: nothing level in reach, the least steep ground.",
+      "enum": ["target", "level", "least"]
     },
     "DescentPhase": {
       "type": "string",

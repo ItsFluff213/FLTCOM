@@ -1,7 +1,8 @@
 <script lang="ts">
   import { saveSettings, settings } from "./settings.svelte.ts";
 
-  let { onTestSound }: { onTestSound: () => void } = $props();
+  /** comms: false hides the COMMS switch, for a game with CommNet turned off. */
+  let { onTestSound, comms = false }: { onTestSound: () => void; comms?: boolean } = $props();
 </script>
 
 <div class="effects" role="group" aria-label="Display effects">
@@ -17,6 +18,12 @@
     <input type="checkbox" data-setting="muted" bind:checked={settings.muted} onchange={saveSettings} />
     MUTE
   </label>
+  {#if comms}
+    <label>
+      <input type="checkbox" data-setting="comms" bind:checked={settings.comms} onchange={saveSettings} />
+      COMMS
+    </label>
+  {/if}
   <button type="button" onclick={onTestSound}>BEEP</button>
 </div>
 

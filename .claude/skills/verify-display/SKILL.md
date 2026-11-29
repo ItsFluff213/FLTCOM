@@ -52,6 +52,7 @@ It creates the folder of `--out` if needed, prints `selector <css> found` and `s
 | `--width`, `--height` | 1280, 800 | Viewport in CSS pixels. Use 390 and 844 for a phone. |
 | `--mobile` | off | Emulate a touch phone viewport. |
 | `--timeout` | 20000 | Milliseconds to wait for the selector. |
+| `--click <css>` | none | After the selector appears, press the mouse on that element's centre. It counts as a user gesture, so it unlocks audio; `element.click()` in `--eval` does not. |
 | `--eval <js>` | none | Evaluate an expression after the selector appears and print `eval <json>`. |
 | `--sample-ms <ms>` with `--every <ms>` | 0, 500 | Repeat `--eval` for that long, one line per sample. |
 | `--snap-at <ms>` | none | While sampling, also save `<out>-at<ms>ms.png` that far into the run, to catch a passing state. |
@@ -74,6 +75,7 @@ It creates the folder of `--out` if needed, prints `selector <css> found` and `s
 | `[data-compose-kind]`, `[data-compose-brief]` | Composer controls (`[data-compose-altitude]` km, `[data-compose-inclination]` deg). BRIEF sends a `brief` and opens `[data-briefing]` (`data-blocked` when approval is off) with `[data-approve]`, `[data-scrub]`, `[data-codename]`, `[data-required]`, `[data-margin]`, `[data-stage-line]`, `[data-severity]`, and `[data-final-orbit]` (`data-low` when the periapsis is under the body's safe floor). |
 | `[data-operation]`, `[data-step]`, `[data-prompt]` | One operation (`data-state`), its timeline steps (`data-step` is `current`, `missed`, `conflict`, `hold`, ...), and a warp prompt with `[data-answer=yes|no]`; `[data-resume]` leaves Hold. `[data-countdown-t]` holds the seconds to the next burn. |
 | `GET /mock/hold`, `/mock/miss`, `/mock/replan`, `/mock/align`, `/mock/impact` | Mock server controls: hold every live operation (a game load), miss the next burn, re-plan a missed one, move the second operation's burn onto the first's (a conflict), put the first live single-vessel operation on impact course (hold plus alarm). |
+| `[data-music]`, `[data-music-toggle]` | Only in a `tools/build.ps1 -Dev` build (`VITE_FLTCOM_DEV_MUSIC=1` for the page alone): the placeholder music. `data-music` is `off`, `on`, or `armed` (saved on, waiting for a click); `data-music-mood` is `calm` or `tension`; `data-music-swells` counts resolving swells; `[data-music-level]` is the output loudness, 0 to 1. Click the toggle with `--click`. Settings persist in `localStorage` key `fltcom.music`. |
 | `[data-version-mismatch]` | Present only when the server speaks another protocol version. No rows show then. |
 | `performance.getEntriesByName("fltcom:apply")` | One measure per `fleet` message: parse plus render time in milliseconds. |
 

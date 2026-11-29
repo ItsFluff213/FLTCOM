@@ -19,8 +19,10 @@ namespace FLTCOM.Core.Scheduling
     public sealed class ActiveView
     {
         /// <param name="turnLead">Seconds the active vessel needs to turn toward a burn, from <see cref="Execution.IgnitionTiming.TurnLead"/>.</param>
-        public ActiveView(GameScene scene, string? activeVesselId, ActiveVesselCondition condition, bool activeVesselBurning, double turnLead = Execution.IgnitionTiming.TurnFloor)
+        /// <param name="shared">True on a multiplayer server, where FLTCOM flies only the ship the player flies.</param>
+        public ActiveView(GameScene scene, string? activeVesselId, ActiveVesselCondition condition, bool activeVesselBurning, double turnLead = Execution.IgnitionTiming.TurnFloor, bool shared = false)
         {
+            Shared = shared;
             Scene = scene;
             ActiveVesselId = activeVesselId;
             Condition = condition;
@@ -37,6 +39,9 @@ namespace FLTCOM.Core.Scheduling
         public bool ActiveVesselBurning { get; }
 
         public double TurnLead { get; }
+
+        /// <summary>The clock and the ships are shared with other players: switches are asked and nothing burns in the background.</summary>
+        public bool Shared { get; }
     }
 
     public enum SwitchDecision
@@ -52,8 +57,17 @@ namespace FLTCOM.Core.Scheduling
 
     public static class SwitchPolicy
     {
-        /// <summary>Switches without asking only from the Tracking Station or Space Center, or from a vessel in a stable orbit or landed.</summary>
+        /// <summary>
+        /// Switches without asking only from the Tracking Station or Space Center, or from a vessel in a stable orbit or landed.
+        /// On a server every switch is asked.
+        /// </summary>
         public static SwitchDecision Decide(ActiveView view, string nextVesselId)
+        {
+            SwitchDecision decision = Alone(view, nextVesselId);
+            return view.Shared && decision == SwitchDecision.Switch ? SwitchDecision.Ask : decision;
+        }
+
+        private static SwitchDecision Alone(ActiveView view, string nextVesselId)
         {
             if (view.Scene == GameScene.TrackingStation || view.Scene == GameScene.SpaceCenter)
             {

@@ -5,7 +5,7 @@ import { ACK_TIMEOUT_MS, ackOf, NO_LINK, resolve, settle, track } from "./acks.t
 const op = (id: string, state: OperationState): OperationStatus => ({
   id,
   codename: "IRON LANTERN",
-  change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null },
+  change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null },
   description: "circularize",
   state,
   burns: [],

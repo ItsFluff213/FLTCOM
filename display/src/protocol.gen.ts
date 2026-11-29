@@ -1,8 +1,8 @@
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 19;
 export const MAX_DEPTH = 64;
 
 /** Messages the server sends to the display. */
-export type ServerMessage = ServerHello | Fleet | CraftLayout | Pong | Bye | BriefingMessage | Missions | GroupRoster;
+export type ServerMessage = ServerHello | Fleet | CraftLayout | Pong | Bye | BriefingMessage | Missions | GroupRoster | ReliefTile | ScanCoverage;
 
 function checkServerMessage(value: unknown, path: string): true {
   switch ((value as { type?: unknown } | null)?.type) {
@@ -22,8 +22,12 @@ function checkServerMessage(value: unknown, path: string): true {
       return checkMissions(value, path);
     case "groups":
       return checkGroupRoster(value, path);
+    case "relief":
+      return checkReliefTile(value, path);
+    case "scanCoverage":
+      return checkScanCoverage(value, path);
     default:
-      return fail(path + ".type", "\"hello\" | \"fleet\" | \"layout\" | \"pong\" | \"bye\" | \"briefing\" | \"missions\" | \"groups\"");
+      return fail(path + ".type", "\"hello\" | \"fleet\" | \"layout\" | \"pong\" | \"bye\" | \"briefing\" | \"missions\" | \"groups\" | \"relief\" | \"scanCoverage\"");
   }
 }
 
@@ -33,7 +37,7 @@ export function parseServerMessage(text: string): Parsed<ServerMessage> {
 }
 
 /** Messages the display sends to the server. */
-export type ClientMessage = ClientHello | Ping | BriefRequest | Approve | Scrub | Resume | Answer | GroupEdit;
+export type ClientMessage = ClientHello | Ping | BriefRequest | Approve | Scrub | Resume | Answer | GroupEdit | SurfaceRequest;
 
 function checkClientMessage(value: unknown, path: string): true {
   switch ((value as { type?: unknown } | null)?.type) {
@@ -53,8 +57,10 @@ function checkClientMessage(value: unknown, path: string): true {
       return checkAnswer(value, path);
     case "groupEdit":
       return checkGroupEdit(value, path);
+    case "surfaceRequest":
+      return checkSurfaceRequest(value, path);
     default:
-      return fail(path + ".type", "\"hello\" | \"ping\" | \"brief\" | \"approve\" | \"scrub\" | \"resume\" | \"answer\" | \"groupEdit\"");
+      return fail(path + ".type", "\"hello\" | \"ping\" | \"brief\" | \"approve\" | \"scrub\" | \"resume\" | \"answer\" | \"groupEdit\" | \"surfaceRequest\"");
   }
 }
 
@@ -99,10 +105,14 @@ export interface Fleet {
   readonly vessels: readonly Vessel[];
   /** The game's own surface markers on every body. Sent when they change and again every few seconds; null in between, when the display keeps the last list it got. */
   readonly markers: MarkerList | null;
+  /** The links each vessel's signal takes home, and the ground stations they end at. Null when CommNet is off in the game's settings; the display then has no comms layer. */
+  readonly comms: CommsNetwork | null;
+  /** True while SCANsat is installed and FLTCOM can read its maps. The display then masks surface relief with scanCoverage. */
+  readonly scanSat: boolean;
 }
 
 function checkFleet(value: unknown, path: string): true {
-  const o = objectValue(value, path, ["protocolVersion","type","seq","ut","warpRate","activeVesselId","bodies","vessels","markers"]);
+  const o = objectValue(value, path, ["protocolVersion","type","seq","ut","warpRate","activeVesselId","bodies","vessels","markers","comms","scanSat"]);
   uint32Value(o.seq, path + ".seq");
   numberValue(o.ut, path + ".ut");
   numberValue(o.warpRate, path + ".warpRate");
@@ -110,6 +120,8 @@ function checkFleet(value: unknown, path: string): true {
   arrayOf(o.bodies, path + ".bodies", (item, itemPath) => checkBody(item, itemPath)) && uniqueBy(o.bodies as readonly Record<string, unknown>[], path + ".bodies", "name");
   arrayOf(o.vessels, path + ".vessels", (item, itemPath) => checkVessel(item, itemPath)) && uniqueBy(o.vessels as readonly Record<string, unknown>[], path + ".vessels", "id");
   o.markers === null || checkMarkerList(o.markers, path + ".markers");
+  o.comms === null || checkCommsNetwork(o.comms, path + ".comms");
+  booleanValue(o.scanSat, path + ".scanSat");
   return true;
 }
 
@@ -682,10 +694,14 @@ export interface BriefingMessage {
   readonly autoActions: readonly AutoAction[];
   /** The payloads, releases and carrier return of a constellation deployment, null otherwise. */
   readonly deployment: Deployment | null;
+  /** For a landing: the surface analyser's read of the ground round the requested spot and the spot it picks. Null for every other briefing, and when the game cannot read the terrain. */
+  readonly siteCheck: SiteCheck | null;
+  /** For a landing straight from an orbit around another body: its cost against capturing first, and how fast it comes in. Null for every other briefing. */
+  readonly approach: DirectApproach | null;
 }
 
 function checkBriefingMessage(value: unknown, path: string): true {
-  const o = objectValue(value, path, ["protocolVersion","type","requestId","operationId","codename","vesselId","groupId","change","description","burns","requiredDeltaV","availableDeltaV","margin","stages","contingencies","canApprove","error","porkchop","stagePlan","autoActions","deployment"]);
+  const o = objectValue(value, path, ["protocolVersion","type","requestId","operationId","codename","vesselId","groupId","change","description","burns","requiredDeltaV","availableDeltaV","margin","stages","contingencies","canApprove","error","porkchop","stagePlan","autoActions","deployment","siteCheck","approach"]);
   uint32Value(o.requestId, path + ".requestId");
   o.operationId === null || stringValue(o.operationId, path + ".operationId");
   stringValue(o.codename, path + ".codename");
@@ -705,6 +721,29 @@ function checkBriefingMessage(value: unknown, path: string): true {
   arrayOf(o.stagePlan, path + ".stagePlan", (item, itemPath) => checkStagePlanLine(item, itemPath));
   arrayOf(o.autoActions, path + ".autoActions", (item, itemPath) => checkAutoAction(item, itemPath));
   o.deployment === null || checkDeployment(o.deployment, path + ".deployment");
+  o.siteCheck === null || checkSiteCheck(o.siteCheck, path + ".siteCheck");
+  o.approach === null || checkDirectApproach(o.approach, path + ".approach");
+  return true;
+}
+
+/** A landing flown straight from an orbit around another body, weighed against a transfer into low orbit and a landing from there. */
+export interface DirectApproach {
+  /** The body landed on. */
+  readonly body: string;
+  /** Speed at the target height on the aimed pass, before braking. Unit: m/s. */
+  readonly arrivalSpeed: number;
+  /** The whole direct landing: transfer, landing aim, braking and descent reserves. Unit: m/s. */
+  readonly deltaV: number;
+  /** A transfer into the standard low orbit, a deorbit and the same descent; null when that cannot be planned. Unit: m/s. */
+  readonly captureDeltaV: number | null;
+}
+
+function checkDirectApproach(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["body","arrivalSpeed","deltaV","captureDeltaV"]);
+  stringValue(o.body, path + ".body");
+  numberValue(o.arrivalSpeed, path + ".arrivalSpeed");
+  numberValue(o.deltaV, path + ".deltaV");
+  o.captureDeltaV === null || numberValue(o.captureDeltaV, path + ".captureDeltaV");
   return true;
 }
 
@@ -774,7 +813,7 @@ export interface OrbitChangeRequest {
   readonly inclination: number | null;
   /** Longitude of the ascending node for launch: the launch then waits for the site to pass under that plane. For deployConstellation, the ring's ascending node, null meaning 0. Needs an inclination. Otherwise null. Unit: rad. */
   readonly lan: number | null;
-  /** The body a transfer flies to, by name; the orbit there is circular at altitude, inclined by inclination when that is set. Otherwise null. */
+  /** The body a transfer flies to, by name; the orbit there is circular at altitude, inclined by inclination when that is set. For land, the body to land on straight from an orbit around another body, with no capture orbit; null lands on the body the vessel orbits. Otherwise null. */
   readonly body: string | null;
   /** The vessel a rendezvous meets, by persistentId; otherwise null. */
   readonly targetVesselId: number | null;
@@ -786,10 +825,12 @@ export interface OrbitChangeRequest {
   readonly autoSystems: boolean | null;
   /** What a deployConstellation's transfer stage does once its satellites are out; null picks burnUp where the body has air and the delta-v suffices, otherwise park. Null for every other kind. */
   readonly endOfLife: EndOfLife | null;
+  /** true lets the player approve a plan with red contingencies: they show as amber, prefixed overridden, and FLTCOM raises no crash alarms for that operation. null or false: a red contingency blocks approval. */
+  readonly override: boolean | null;
 }
 
 function checkOrbitChangeRequest(value: unknown, path: string): true {
-  const o = objectValue(value, path, ["kind","altitude","periapsis","inclination","lan","body","targetVesselId","targetPortId","landing","autoSystems","endOfLife"]);
+  const o = objectValue(value, path, ["kind","altitude","periapsis","inclination","lan","body","targetVesselId","targetPortId","landing","autoSystems","endOfLife","override"]);
   oneOf(o.kind, path + ".kind", CHANGE_KINDS);
   o.altitude === null || numberValue(o.altitude, path + ".altitude");
   o.periapsis === null || numberValue(o.periapsis, path + ".periapsis");
@@ -801,10 +842,11 @@ function checkOrbitChangeRequest(value: unknown, path: string): true {
   o.landing === null || checkLandingTarget(o.landing, path + ".landing");
   o.autoSystems === null || booleanValue(o.autoSystems, path + ".autoSystems");
   o.endOfLife === null || oneOf(o.endOfLife, path + ".endOfLife", END_OF_LIFES);
+  o.override === null || booleanValue(o.override, path + ".override");
   return true;
 }
 
-/** raiseApoapsis: raise every apoapsis by altitude metres. spreadEvenly: one circular orbit at altitude with the vessels equally spaced around it. launch: fly a vessel on the launch pad to orbit. transfer: fly one vessel to a circular orbit at altitude around body, at inclination there when set. rendezvous: close on targetVesselId and hold within 50 m. dock: rendezvous, then dock with RCS to targetPortId, or the best free port when it is null. land: deorbit and touch down at landing. deployConstellation: release every payload of the carrier onto one circle at altitude around the body it orbits, in the plane set by inclination and lan (equatorial when inclination is null), evenly spaced, then bring the carrier home. */
+/** raiseApoapsis: raise every apoapsis by altitude metres. spreadEvenly: one circular orbit at altitude with the vessels equally spaced around it. launch: fly a vessel on the launch pad to orbit. transfer: fly one vessel to a circular orbit at altitude around body, at inclination there when set. rendezvous: close on targetVesselId and hold within 50 m. dock: rendezvous, then dock with RCS to targetPortId, or the best free port when it is null. land: deorbit and touch down at landing, or, with body set to another body, fly there and land with no capture orbit. deployConstellation: release every payload of the carrier onto one circle at altitude around the body it orbits, in the plane set by inclination and lan (equatorial when inclination is null), evenly spaced, then bring the carrier home. */
 export const CHANGE_KINDS = ["circularize","changeApoapsis","changePeriapsis","changeInclination","circularOrbit","standardLowOrbit","raiseApoapsis","spreadEvenly","launch","transfer","rendezvous","dock","land","deployConstellation"] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
@@ -815,13 +857,16 @@ export interface LandingTarget {
   readonly latitude: number;
   /** East-positive. Unit: rad. */
   readonly longitude: number;
+  /** true lands on latitude and longitude even when the ground there is steep or cramped. null or false: the plan aims at the spot the surface analyser picks, and the final descent picks again among the level ground within reach. */
+  readonly exact: boolean | null;
 }
 
 function checkLandingTarget(value: unknown, path: string): true {
-  const o = objectValue(value, path, ["site","latitude","longitude"]);
+  const o = objectValue(value, path, ["site","latitude","longitude","exact"]);
   oneOf(o.site, path + ".site", LANDING_SITES);
   numberValue(o.latitude, path + ".latitude");
   numberValue(o.longitude, path + ".longitude");
+  o.exact === null || booleanValue(o.exact, path + ".exact");
   return true;
 }
 
@@ -860,12 +905,228 @@ function checkSurfaceMarker(value: unknown, path: string): true {
   return true;
 }
 
+export interface CommsNetwork {
+  readonly stations: readonly GroundStation[];
+  readonly links: readonly CommsLink[];
+}
+
+function checkCommsNetwork(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["stations","links"]);
+  arrayOf(o.stations, path + ".stations", (item, itemPath) => checkGroundStation(item, itemPath)) && uniqueBy(o.stations as readonly Record<string, unknown>[], path + ".stations", "id");
+  arrayOf(o.links, path + ".links", (item, itemPath) => checkCommsLink(item, itemPath));
+  return true;
+}
+
+/** A CommNet ground station, such as the KSC dish. */
+export interface GroundStation {
+  /** station:<node name>, the key links use. */
+  readonly id: string;
+  readonly name: string;
+  readonly body: string;
+  /** Unit: rad. */
+  readonly latitude: number;
+  /** East-positive, in (-π, π]. Unit: rad. */
+  readonly longitude: number;
+  /** Above sea level. Unit: m. */
+  readonly altitude: number;
+}
+
+function checkGroundStation(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["id","name","body","latitude","longitude","altitude"]);
+  stringValue(o.id, path + ".id");
+  stringValue(o.name, path + ".name");
+  stringValue(o.body, path + ".body");
+  numberValue(o.latitude, path + ".latitude");
+  numberValue(o.longitude, path + ".longitude");
+  numberValue(o.altitude, path + ".altitude");
+  return true;
+}
+
+/** One hop of a control path. Each pair of nodes appears once, whichever way the signal runs. */
+export interface CommsLink {
+  /** vessel:<vessel id> or station:<node name>. */
+  readonly from: string;
+  readonly to: string;
+  /** Signal strength of the hop, 0 to 1. */
+  readonly strength: number;
+}
+
+function checkCommsLink(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["from","to","strength"]);
+  stringValue(o.from, path + ".from");
+  stringValue(o.to, path + ".to");
+  numberValue(o.strength, path + ".strength");
+  return true;
+}
+
+/** A square of terrain samples. Level L splits the body into 2^(L+1) columns and 2^L rows of tiles; x counts east from 180 W, y south from the north pole. */
+export interface ReliefTileKey {
+  readonly level: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+function checkReliefTileKey(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["level","x","y"]);
+  uint32Value(o.level, path + ".level");
+  uint32Value(o.x, path + ".x");
+  uint32Value(o.y, path + ".y");
+  return true;
+}
+
+/** The display shows a body's surface map and wants these relief tiles, coarsest first. Each request replaces the last; the server also answers with scanCoverage while SCANsat is readable, at most every few seconds per body. */
+export interface SurfaceRequest {
+  readonly protocolVersion: typeof PROTOCOL_VERSION;
+  readonly type: "surfaceRequest";
+  readonly body: string;
+  readonly tiles: readonly ReliefTileKey[];
+}
+
+function checkSurfaceRequest(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["protocolVersion","type","body","tiles"]);
+  stringValue(o.body, path + ".body");
+  arrayOf(o.tiles, path + ".tiles", (item, itemPath) => checkReliefTileKey(item, itemPath));
+  return true;
+}
+
+/** Terrain heights of one tile, sampled from the game at cell centres. */
+export interface ReliefTile {
+  readonly protocolVersion: typeof PROTOCOL_VERSION;
+  readonly type: "relief";
+  readonly body: string;
+  readonly level: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  /** Lowest sample. Below sea level is negative; oceans are not flattened. Unit: m. */
+  readonly minAltitude: number;
+  /** Unit: m. */
+  readonly maxAltitude: number;
+  /** Base64 of width × height little-endian uint16, row by row from the north-west corner. 0 is minAltitude, 65535 is maxAltitude. */
+  readonly heights: string;
+}
+
+function checkReliefTile(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["protocolVersion","type","body","level","x","y","width","height","minAltitude","maxAltitude","heights"]);
+  stringValue(o.body, path + ".body");
+  uint32Value(o.level, path + ".level");
+  uint32Value(o.x, path + ".x");
+  uint32Value(o.y, path + ".y");
+  uint32Value(o.width, path + ".width");
+  uint32Value(o.height, path + ".height");
+  numberValue(o.minAltitude, path + ".minAltitude");
+  numberValue(o.maxAltitude, path + ".maxAltitude");
+  stringValue(o.heights, path + ".heights");
+  return true;
+}
+
+/** Where SCANsat's altimetry has mapped a body, one bit per degree cell. */
+export interface ScanCoverage {
+  readonly protocolVersion: typeof PROTOCOL_VERSION;
+  readonly type: "scanCoverage";
+  readonly body: string;
+  /** Cells around, 360. */
+  readonly width: number;
+  /** Cells from pole to pole, 180. */
+  readonly height: number;
+  /** Share of cells mapped, 0 to 1. */
+  readonly fraction: number;
+  /** Base64 bitmask, row by row from the north pole, each row east from 180 W. Bit i is byte i/8, bit i%8 counting from the low bit; 1 is mapped. */
+  readonly cells: string;
+}
+
+function checkScanCoverage(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["protocolVersion","type","body","width","height","fraction","cells"]);
+  stringValue(o.body, path + ".body");
+  uint32Value(o.width, path + ".width");
+  uint32Value(o.height, path + ".height");
+  numberValue(o.fraction, path + ".fraction");
+  stringValue(o.cells, path + ".cells");
+  return true;
+}
+
 /** waypoint: a custom waypoint the player placed. contract: a contract's waypoint. flag: a planted flag. vessel: a landed or splashed vessel. site: the launch pad or the runway on the home planet, with id site:launchPad or site:runway. */
 export const SURFACE_MARKER_KINDS = ["waypoint","contract","flag","vessel","site"] as const;
 export type SurfaceMarkerKind = (typeof SURFACE_MARKER_KINDS)[number];
 
 export const LANDING_SITES = ["launchPad","runway","custom"] as const;
 export type LandingSite = (typeof LANDING_SITES)[number];
+
+/** The surface analyser's read of a landing target, from terrain heights on a grid round it. slope is the steepest ground within footprint of the spot; above limit a lander may tip or slide. room and area say how much level ground surrounds it. */
+export interface SiteCheck {
+  /** The requested spot. Unit: rad. */
+  readonly latitude: number;
+  /** East-positive. Unit: rad. */
+  readonly longitude: number;
+  /** Steepest ground within footprint of the spot, from the horizontal. Unit: rad. */
+  readonly slope: number;
+  /** Steepest ground this vessel lands on: half the angle it tips over at, from its legs and centre of mass, at most 8 degrees; 5 degrees when its stance cannot be read. Unit: rad. */
+  readonly limit: number;
+  /** Radius around a spot that its slope covers: the touchdown scatter of the final descent. Unit: m. */
+  readonly footprint: number;
+  /** How far the analyser looked for level ground. Unit: m. */
+  readonly searchRadius: number;
+  /** Radius of level ground round the requested spot, up to 150 m; 0 when it is steep. Unit: m. */
+  readonly room: number;
+  /** Square metres: size of the stretch of level ground the requested spot lies in; 0 when it is steep. */
+  readonly area: number;
+  /** The spot the analyser picks when it is not the requested one: level ground near a steep target, or roomier level ground near a cramped one. Null when the requested spot wins or nothing level is within searchRadius. */
+  readonly flatSpot: FlatSpot | null;
+  /** true when the plan lands on flatSpot instead of the requested spot, because the request did not ask for the exact spot. */
+  readonly aimedAtFlatSpot: boolean;
+  /** Why the plan lands where it does, in one line. */
+  readonly reason: string;
+  /** How the analyser weighs flatness, distance and room, in one line. */
+  readonly rule: string;
+}
+
+function checkSiteCheck(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["latitude","longitude","slope","limit","footprint","searchRadius","room","area","flatSpot","aimedAtFlatSpot","reason","rule"]);
+  numberValue(o.latitude, path + ".latitude");
+  numberValue(o.longitude, path + ".longitude");
+  numberValue(o.slope, path + ".slope");
+  numberValue(o.limit, path + ".limit");
+  numberValue(o.footprint, path + ".footprint");
+  numberValue(o.searchRadius, path + ".searchRadius");
+  numberValue(o.room, path + ".room");
+  numberValue(o.area, path + ".area");
+  o.flatSpot === null || checkFlatSpot(o.flatSpot, path + ".flatSpot");
+  booleanValue(o.aimedAtFlatSpot, path + ".aimedAtFlatSpot");
+  stringValue(o.reason, path + ".reason");
+  stringValue(o.rule, path + ".rule");
+  return true;
+}
+
+/** Level ground the surface analyser prefers to the requested spot. */
+export interface FlatSpot {
+  /** Unit: rad. */
+  readonly latitude: number;
+  /** East-positive. Unit: rad. */
+  readonly longitude: number;
+  /** Steepest ground within footprint of this spot. Unit: rad. */
+  readonly slope: number;
+  /** Along the ground from the requested spot. Unit: m. */
+  readonly distance: number;
+  /** From the requested spot, clockwise from north. Unit: rad. */
+  readonly bearing: number;
+  /** Radius of level ground round this spot, up to 150 m. Unit: m. */
+  readonly room: number;
+  /** Square metres: size of the stretch of level ground this spot lies in. */
+  readonly area: number;
+}
+
+function checkFlatSpot(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["latitude","longitude","slope","distance","bearing","room","area"]);
+  numberValue(o.latitude, path + ".latitude");
+  numberValue(o.longitude, path + ".longitude");
+  numberValue(o.slope, path + ".slope");
+  numberValue(o.distance, path + ".distance");
+  numberValue(o.bearing, path + ".bearing");
+  numberValue(o.room, path + ".room");
+  numberValue(o.area, path + ".area");
+  return true;
+}
 
 /** Where and when the descent is predicted to touch down. */
 export interface LandingPrediction {
@@ -1197,16 +1458,61 @@ export interface DescentStatus {
   readonly verticalSpeed: number;
   /** Predicted touchdown to target; null before the first prediction reaches the ground. Unit: m. */
   readonly miss: number | null;
+  /** Altitude above sea level the braking stays over, to clear high ground between the vessel and the target; null when none stands in the way. Unit: m. */
+  readonly terrainFloor: number | null;
+  /** The braking has turned into a full-thrust stop that holds height or climbs, because the ground ahead comes up before the vessel could stop. */
+  readonly stopping: boolean;
+  /** Where the final descent puts the vessel down, chosen as it begins; null before. */
+  readonly touchdown: DescentTouchdown | null;
 }
 
 function checkDescentStatus(value: unknown, path: string): true {
-  const o = objectValue(value, path, ["phase","altitude","verticalSpeed","miss"]);
+  const o = objectValue(value, path, ["phase","altitude","verticalSpeed","miss","terrainFloor","stopping","touchdown"]);
   oneOf(o.phase, path + ".phase", DESCENT_PHASES);
   numberValue(o.altitude, path + ".altitude");
   numberValue(o.verticalSpeed, path + ".verticalSpeed");
   o.miss === null || numberValue(o.miss, path + ".miss");
+  o.terrainFloor === null || numberValue(o.terrainFloor, path + ".terrainFloor");
+  booleanValue(o.stopping, path + ".stopping");
+  o.touchdown === null || checkDescentTouchdown(o.touchdown, path + ".touchdown");
   return true;
 }
+
+/** The touchdown spot the final descent picked from the level ground within its reach. */
+export interface DescentTouchdown {
+  readonly choice: TouchdownPick;
+  /** Unit: rad. */
+  readonly latitude: number;
+  /** East-positive. Unit: rad. */
+  readonly longitude: number;
+  /** Steepest ground within the touchdown footprint of the spot. Unit: rad. */
+  readonly slope: number;
+  /** Steepest ground this vessel stands on. Unit: rad. */
+  readonly limit: number;
+  /** Along the ground from the target. Unit: m. */
+  readonly fromTarget: number;
+  /** How far the final descent could fly, from the delta-v left. Unit: m. */
+  readonly reach: number;
+  /** Radius of level ground round the spot, up to 150 m; 0 for least. Unit: m. */
+  readonly room: number;
+}
+
+function checkDescentTouchdown(value: unknown, path: string): true {
+  const o = objectValue(value, path, ["choice","latitude","longitude","slope","limit","fromTarget","reach","room"]);
+  oneOf(o.choice, path + ".choice", TOUCHDOWN_PICKS);
+  numberValue(o.latitude, path + ".latitude");
+  numberValue(o.longitude, path + ".longitude");
+  numberValue(o.slope, path + ".slope");
+  numberValue(o.limit, path + ".limit");
+  numberValue(o.fromTarget, path + ".fromTarget");
+  numberValue(o.reach, path + ".reach");
+  numberValue(o.room, path + ".room");
+  return true;
+}
+
+/** target: the target itself is level and best. level: level ground in reach ranks above the target. least: nothing level in reach, the least steep ground. */
+export const TOUCHDOWN_PICKS = ["target","level","least"] as const;
+export type TouchdownPick = (typeof TOUCHDOWN_PICKS)[number];
 
 /** correct: small burns to put the predicted touchdown on the target. coast: engines off. brake: the braking burn. final: the vertical touchdown. landed: on the ground. */
 export const DESCENT_PHASES = ["correct","coast","brake","final","landed"] as const;

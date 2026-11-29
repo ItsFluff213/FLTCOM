@@ -10,6 +10,8 @@ import {
   type GroupRoster,
   type Missions,
   type Ping,
+  type ReliefTile,
+  type ScanCoverage,
   type ServerMessage,
 } from "../protocol.gen.ts";
 
@@ -72,6 +74,8 @@ export function reduceLink(link: Link, event: LinkEvent): Link {
     case "briefing":
     case "missions":
     case "groups":
+    case "relief":
+    case "scanCoverage":
       return link;
     case "bye":
       if (message.reason === "shutdown") {
@@ -103,6 +107,8 @@ export interface ConnectOptions {
   onBriefing?: (briefing: BriefingMessage) => void;
   onMissions?: (missions: Missions) => void;
   onGroups?: (roster: GroupRoster) => void;
+  /** Relief tiles and SCANsat coverage, answers to a surfaceRequest. */
+  onSurface?: (message: ReliefTile | ScanCoverage) => void;
   createSocket?: (url: string) => WebSocket;
   retryMs?: number;
 }
@@ -110,7 +116,7 @@ export interface ConnectOptions {
 export type Command = ClientMessage extends infer M ? (M extends ClientMessage ? Omit<M, "protocolVersion"> : never) : never;
 export type Connection = (() => void) & { send: (command: Command) => boolean };
 
-export function connect({ url, onLink, onLayout, onBriefing, onMissions, onGroups, createSocket = (target) => new WebSocket(target), retryMs = RETRY_MS }: ConnectOptions): Connection {
+export function connect({ url, onLink, onLayout, onBriefing, onMissions, onGroups, onSurface, createSocket = (target) => new WebSocket(target), retryMs = RETRY_MS }: ConnectOptions): Connection {
   let link: Link = { status: "connecting" };
   let socket: WebSocket | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -208,6 +214,10 @@ export function connect({ url, onLink, onLayout, onBriefing, onMissions, onGroup
           break;
         case "groups":
           onGroups?.(message);
+          break;
+        case "relief":
+        case "scanCoverage":
+          onSurface?.(message);
           break;
         case "pong":
           if (message.nonce === nonce) {

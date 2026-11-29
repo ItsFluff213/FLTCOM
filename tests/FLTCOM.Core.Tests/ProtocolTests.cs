@@ -62,7 +62,7 @@ namespace FLTCOM.Core.Tests
         public void RejectsDeepNestingWithoutOverflowingTheStack()
         {
             string deep = new string('[', 10000) + new string(']', 10000);
-            string message = "{\"protocolVersion\":14,\"type\":\"pong\",\"nonce\":" + deep + "}";
+            string message = "{\"protocolVersion\":19,\"type\":\"pong\",\"nonce\":" + deep + "}";
 
             var error = Assert.Throws<ProtocolException>(() => ProtocolJson.ReadServerMessage(message));
 
@@ -72,7 +72,7 @@ namespace FLTCOM.Core.Tests
         [Fact]
         public void RefusesToBuildAFleetWithTwoVesselsOfOneId()
         {
-            var error = Assert.Throws<ArgumentException>(() => new Fleet(0, 0, 1, null, new[] { Sun() }, new[] { Probe(7), Probe(8), Probe(7) }, null));
+            var error = Assert.Throws<ArgumentException>(() => new Fleet(0, 0, 1, null, new[] { Sun() }, new[] { Probe(7), Probe(8), Probe(7) }, null, null, false));
 
             Assert.Equal("vessels", error.ParamName);
         }
@@ -80,7 +80,7 @@ namespace FLTCOM.Core.Tests
         [Fact]
         public void RejectsAFleetMessageWithTwoVesselsOfOneId()
         {
-            string json = ProtocolJson.Write(new Fleet(0, 0, 1, null, new[] { Sun() }, new[] { Probe(7), Probe(8) }, null));
+            string json = ProtocolJson.Write(new Fleet(0, 0, 1, null, new[] { Sun() }, new[] { Probe(7), Probe(8) }, null, null, false));
             string duplicated = json.Replace("\"id\":8", "\"id\":7");
 
             var error = Assert.Throws<ProtocolException>(() => ProtocolJson.ReadServerMessage(duplicated));
@@ -99,7 +99,7 @@ namespace FLTCOM.Core.Tests
         [InlineData(-0.0)]
         public void WritesDoublesThatReadBackBitForBit(double value)
         {
-            var fleet = (Fleet)ProtocolJson.ReadServerMessage(ProtocolJson.Write(new Fleet(0, value, 1, null, Array.Empty<Body>(), Array.Empty<Vessel>(), null)));
+            var fleet = (Fleet)ProtocolJson.ReadServerMessage(ProtocolJson.Write(new Fleet(0, value, 1, null, Array.Empty<Body>(), Array.Empty<Vessel>(), null, null, false)));
 
             Assert.Equal(BitConverter.DoubleToInt64Bits(value), BitConverter.DoubleToInt64Bits(fleet.Ut));
         }
@@ -167,9 +167,13 @@ namespace FLTCOM.Core.Tests
                 Array.Empty<CrewMember>(), Array.Empty<Resource>(), 150000, null, null, null, new SpaceObject(SpaceObjectKind.Comet, SizeClass.D));
             var mun = new Body("Mun", new Orbit("Kerbin", 12000000, 0, 0, 0, 0, 1.7), 200000, 65138398000, 2429559, 0, 138984.38, 4.25, 7061, "#9a9a9a", "/art/body/Mun.png");
 
-            Fleet fleet = RoundTrip(new Fleet(7, 5184000.5, 1, 42u, new[] { Sun(), mun }, new[] { lander, relay, comet }, new MarkerList(new[] { new SurfaceMarker("flag:9", "Mun Flag", SurfaceMarkerKind.Flag, "Mun", 0.05, -0.9) })));
+            Fleet fleet = RoundTrip(new Fleet(7, 5184000.5, 1, 42u, new[] { Sun(), mun }, new[] { lander, relay, comet }, new MarkerList(new[] { new SurfaceMarker("flag:9", "Mun Flag", SurfaceMarkerKind.Flag, "Mun", 0.05, -0.9) }),
+                new CommsNetwork(new[] { new GroundStation("station:KSC", "KSC", "Kerbin", -0.0017, -1.3, 70) }, new[] { new CommsLink("station:KSC", "vessel:4294967295", 0.64) }), true));
 
             Assert.Equal(42u, fleet.ActiveVesselId);
+            Assert.True(fleet.ScanSat);
+            Assert.Equal("Kerbin", fleet.Comms!.Stations[0].Body);
+            Assert.Equal(0.64, fleet.Comms.Links[0].Strength);
             Assert.Equal(SurfaceMarkerKind.Flag, fleet.Markers!.Items[0].Kind);
             Assert.Equal(-0.9, fleet.Markers.Items[0].Longitude);
             Assert.Equal("size1", fleet.Vessels[0].Docking!.Ports[0].Size);
@@ -192,6 +196,18 @@ namespace FLTCOM.Core.Tests
             Assert.Null(fleet.Vessels[1].SpaceObject);
             Assert.Equal(SpaceObjectKind.Comet, fleet.Vessels[2].SpaceObject!.Kind);
             Assert.Equal(SizeClass.D, fleet.Vessels[2].SpaceObject!.SizeClass);
+        }
+
+        [Fact]
+        public void SurfaceMessagesRoundTrip()
+        {
+            var relief = RoundTrip(new ReliefTile("Mun", 3, 9, 2, 64, 64, -250.5, 7061, "AAD//w=="));
+            Assert.Equal(9u, relief.X);
+            Assert.Equal(-250.5, relief.MinAltitude);
+            var coverage = RoundTrip(new ScanCoverage("Mun", 360, 180, 0.25, "AQ=="));
+            Assert.Equal(0.25, coverage.Fraction);
+            var request = RoundTripClient(new SurfaceRequest("Mun", new[] { new ReliefTileKey(0, 1, 0) }));
+            Assert.Equal(1u, request.Tiles[0].X);
         }
 
         [Fact]
@@ -226,7 +242,7 @@ namespace FLTCOM.Core.Tests
         {
             ClientMessage message = ProtocolJson.ReadClientMessage("{\"protocolVersion\":" + ProtocolInfo.Version + ",\"type\":\"ping\",\"nonce\":9}");
 
-            Assert.Equal(9u, message.Match(hello => 0u, ping => ping.Nonce, brief => 0u, approve => 0u, scrub => 0u, resume => 0u, answer => 0u, groupEdit => 0u));
+            Assert.Equal(9u, message.Match(hello => 0u, ping => ping.Nonce, brief => 0u, approve => 0u, scrub => 0u, resume => 0u, answer => 0u, groupEdit => 0u, surfaceRequest => 0u));
         }
 
         [Fact]
@@ -238,11 +254,11 @@ namespace FLTCOM.Core.Tests
         }
 
         [Theory]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"ping\"}", "$.nonce: missing")]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"ping\",\"nonce\":-1}", "$.nonce: expected uint32")]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"ping\",\"nonce\":1,\"extra\":true}", "$.extra: no such field")]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"teleport\"}", "$.type: unknown value 'teleport'")]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"ping\",\"nonce\":1", "invalid JSON")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"ping\"}", "$.nonce: missing")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"ping\",\"nonce\":-1}", "$.nonce: expected uint32")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"ping\",\"nonce\":1,\"extra\":true}", "$.extra: no such field")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"teleport\"}", "$.type: unknown value 'teleport'")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"ping\",\"nonce\":1", "invalid JSON")]
         public void RejectsMalformedMessagesWithAPath(string json, string expected)
         {
             var error = Assert.Throws<ProtocolException>(() => ProtocolJson.ReadClientMessage(json));

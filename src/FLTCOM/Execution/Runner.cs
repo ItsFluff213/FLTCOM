@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using FLTCOM.Compat;
 using FLTCOM.Core.Constellation;
 using FLTCOM.Core.Execution;
 using FLTCOM.Core.Missions;
@@ -18,11 +19,13 @@ namespace FLTCOM.Execution
     [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
     public sealed class Runner : MonoBehaviour
     {
-        private const double TrimFloor = 0.5;
         private const float SwitchRetry = 10f;
         private const float WatchInterval = 1f;
 
         private static readonly HashSet<string> Trimmed = new HashSet<string>();
+
+        /// <summary>What the runner did on the last physics frame, for the cinematic camera to film.</summary>
+        public static RunnerAction LastAction { get; private set; } = RunnerAction.Idle;
 
         private IGuidance? _executor;
         private ReleaseRule _release = new ReleaseRule();
@@ -36,6 +39,7 @@ namespace FLTCOM.Execution
         private readonly Dictionary<string, string> _soi = new Dictionary<string, string>();
         private float _nextWatch;
         private float _nextTurnLead;
+        private bool _shared;
         private double _turnLead = IgnitionTiming.TurnFloor;
         private float _nextCountdown;
         private float _nextDescentCheck;
@@ -69,7 +73,8 @@ namespace FLTCOM.Execution
                 ActiveView view = View();
                 Watch(view);
                 FollowSoi();
-                Act(MissionDesk.Runner.Next(Planetarium.GetUniversalTime(), view));
+                LastAction = LunaMultiplayer.Spectating ? RunnerAction.Idle : MissionDesk.Runner.Next(Planetarium.GetUniversalTime(), view);
+                Act(LastAction);
             }
             catch (Exception e)
             {
@@ -88,6 +93,7 @@ namespace FLTCOM.Execution
             {
                 MissionDesk.Runner.Hold(_executorOperation, "left the flight scene during the burn");
             }
+            LastAction = RunnerAction.Idle;
             DropExecutor();
         }
 
@@ -210,6 +216,11 @@ namespace FLTCOM.Execution
 
         private void Fly(Operation op, int burnIndex, PlannedBurn burn)
         {
+            // A direct landing's descent flies in the destination's frame, so it waits on the coast for the sphere entry.
+            if (LandingBriefing.IsDescent(burn) && op.Change.Destination is string destination && VesselTasks.Find(burn.VesselId) is Vessel coasting && coasting.mainBody.bodyName != destination)
+            {
+                return;
+            }
             IGuidance? executor = Executor(op, burnIndex, burn);
             if (executor == null)
             {
@@ -218,6 +229,7 @@ namespace FLTCOM.Execution
                 return;
             }
             WarpDriver.Allow(executor.IdleUntil);
+            (executor as LandingGuidance)?.WarpThroughCoast(Math.Max(MissionRunner.AlignLead, _turnLead));
             string? why = _release.Why(ControlRelease.Sample(executor.Vessel));
             string? other = ControlRelease.OtherPilot(executor.Vessel);
             if (why != null || other != null)
@@ -273,13 +285,21 @@ namespace FLTCOM.Execution
                     {
                         AfterAscent(op, executor);
                     }
-                    else if (op.Change.Kind == OrbitChangeKind.Transfer && executor.Vessel.mainBody.bodyName != op.Change.Destination)
+                    else if ((op.Change.Kind == OrbitChangeKind.Transfer || op.Change.Kind == OrbitChangeKind.Land && burn.Label != DirectLanding.AimLabel) && op.Change.Destination != null && executor.Vessel.mainBody.bodyName != op.Change.Destination)
                     {
                         AfterTransferBurn(op, executor);
                     }
-                    else if (executor is NodeExecutor && op.Change.Kind != OrbitChangeKind.Land && !ConstellationPlanner.IsBurnUp(burn) && ImpactBefore(executor.Vessel, burnIndex + 1 < op.Burns.Count ? op.Burns[burnIndex + 1].StartUt : double.PositiveInfinity) is ImpactCourse impact)
+                    else if (executor is NodeExecutor && op.Change.Kind != OrbitChangeKind.Land && !op.Change.Override && !ConstellationPlanner.IsBurnUp(burn) && ImpactBefore(executor.Vessel, burnIndex + 1 < op.Burns.Count ? op.Burns[burnIndex + 1].StartUt : double.PositiveInfinity) is ImpactCourse impact)
                     {
-                        RaiseAlarm(op, impact.Alarm(), executor.Note + "; ");
+                        // A launch's finishing burn that falls short may still be saved by the trim at the next apoapsis.
+                        if (op.Change.Kind == OrbitChangeKind.Launch && op.Change.Rendezvous == null)
+                        {
+                            AfterBurn(op, burnIndex, executor, impact);
+                        }
+                        else
+                        {
+                            RaiseAlarm(op, impact.Alarm(), executor.Note + "; ");
+                        }
                     }
                     else
                     {
@@ -308,7 +328,8 @@ namespace FLTCOM.Execution
         }
 
         /// <summary>After the last burn, flies one small trim inside the operation when the orbit still misses its target.</summary>
-        private static void AfterBurn(Operation op, int burnIndex, IGuidance executor)
+        /// <param name="impact">Where the path the burn left drops under the safe floor; a trim that lights before then saves it.</param>
+        private static void AfterBurn(Operation op, int burnIndex, IGuidance executor, ImpactCourse? impact = null)
         {
             string note = executor.Note;
             if (op.Change.Rendezvous != null)
@@ -316,21 +337,21 @@ namespace FLTCOM.Execution
                 AfterRendezvousBurn(op, burnIndex, executor);
                 return;
             }
-            if (burnIndex == op.Burns.Count - 1 && !op.IsGroup && !Trimmed.Contains(op.Id))
+            bool mayTrim = burnIndex == op.Burns.Count - 1 && !op.IsGroup && !Trimmed.Contains(op.Id);
+            Briefing? trim = mayTrim ? Plan(op, executor.Vessel) : null;
+            string residual = (trim?.RequiredDeltaV ?? 0).ToString("0.0", CultureInfo.InvariantCulture);
+            switch (TrimRule.Judge(op.Burns.Sum(b => b.DeltaV), trim, impact, mayTrim))
             {
-                Briefing? trim = Plan(op, executor.Vessel);
-                double residual = trim?.RequiredDeltaV ?? 0;
-                double planned = op.Burns.Sum(b => b.DeltaV);
-                if (trim != null && residual >= TrimFloor && trim.Burns.Count > 0 && trim.CanApprove)
-                {
-                    if (CorrectionRule.Classify(planned, residual) == CorrectionVerdict.FlyInside)
-                    {
-                        Trimmed.Add(op.Id);
-                        MissionDesk.Runner.AddCorrection(op.Id, trim.Burns, note + "; trim burn of " + residual.ToString("0.0") + " m/s added");
-                        return;
-                    }
-                    note += "; residual " + residual.ToString("0.0") + " m/s needs a new briefing";
-                }
+                case TrimVerdict.Trim:
+                    Trimmed.Add(op.Id);
+                    MissionDesk.Runner.AddCorrection(op.Id, trim!.Burns, note + "; trim burn of " + residual + " m/s added" + (impact != null ? " before the path drops under " + (impact.Floor / 1000).ToString("0.#", CultureInfo.InvariantCulture) + " km" : ""));
+                    return;
+                case TrimVerdict.Impact:
+                    RaiseAlarm(op, impact!.Alarm(), note + (trim != null && trim.RequiredDeltaV >= TrimRule.Floor ? "; a trim of " + residual + " m/s would need a new briefing or lights too late" : "") + "; ");
+                    return;
+                case TrimVerdict.NeedsBriefing:
+                    note += "; residual " + residual + " m/s needs a new briefing";
+                    break;
             }
             MissionDesk.Runner.BurnDone(op.Id, note);
         }
@@ -348,9 +369,14 @@ namespace FLTCOM.Execution
                 : null;
             PlannedBurn? first = rest?.Burns.FirstOrDefault();
             double planned = op.Burns.Sum(b => b.DeltaV);
-            if (stop == null && first != null && first.Label == TransferPlanner.CorrectionLabel && CorrectionRule.Classify(planned, first.DeltaV) == CorrectionVerdict.NeedsBriefing)
+            // A direct landing's aim was approved already; only what the flown path adds to it counts as a correction.
+            double correction = first == null ? 0
+                : first.Label == DirectLanding.AimLabel ? first.DeltaV - (op.Burns.FirstOrDefault(b => b.Label == DirectLanding.AimLabel)?.DeltaV ?? 0)
+                : first.Label == TransferPlanner.CorrectionLabel ? first.DeltaV
+                : 0;
+            if (stop == null && CorrectionRule.Classify(planned, correction) == CorrectionVerdict.NeedsBriefing)
             {
-                stop = "a course correction of " + first.DeltaV.ToString("0.0", CultureInfo.InvariantCulture) + " m/s needs a new briefing";
+                stop = "a course correction of " + correction.ToString("0.0", CultureInfo.InvariantCulture) + " m/s needs a new briefing";
             }
             if (stop != null)
             {
@@ -358,7 +384,10 @@ namespace FLTCOM.Execution
                 MissionDesk.Runner.Hold(op.Id, stop);
                 return;
             }
-            string added = first != null && first.Label == TransferPlanner.CorrectionLabel ? "; course correction of " + first.DeltaV.ToString("0.0", CultureInfo.InvariantCulture) + " m/s added" : "; the rest re-planned from the path flown";
+            string added = first == null ? "; nothing left to burn"
+                : first.Label == DirectLanding.AimLabel ? "; landing aim of " + first.DeltaV.ToString("0.0", CultureInfo.InvariantCulture) + " m/s re-planned from the path flown"
+                : first.Label == TransferPlanner.CorrectionLabel ? "; course correction of " + first.DeltaV.ToString("0.0", CultureInfo.InvariantCulture) + " m/s added"
+                : "; the rest re-planned from the path flown";
             MissionDesk.Runner.AddCorrection(op.Id, rest!.Burns, note + added);
         }
 
@@ -556,7 +585,7 @@ namespace FLTCOM.Execution
                 }
                 system ??= VesselTasks.System();
                 Patch path = VesselTasks.Trajectory(vessel.orbit, now);
-                if (FlightSafety.Impact(system, path) is ImpactCourse impact && impact.Ut < burn.StartUt)
+                if (!op.Change.Override && FlightSafety.Impact(system, path) is ImpactCourse impact && impact.Ut < burn.StartUt)
                 {
                     RaiseAlarm(op, impact.Alarm(), vessel.vesselName + " before \"" + burn.Label + "\": ");
                     continue;
@@ -565,7 +594,7 @@ namespace FLTCOM.Execution
                 {
                     continue;
                 }
-                string? stale = FlightSafety.Stale(system, path, burn, index + 1 < op.Burns.Count ? op.Burns[index + 1].StartUt : double.PositiveInfinity);
+                string? stale = FlightSafety.Stale(system, path, burn, index + 1 < op.Burns.Count ? op.Burns[index + 1].StartUt : double.PositiveInfinity, op.Change.Override);
                 if (stale != null)
                 {
                     Rework(op, index, burn, vessel, system, path, "\"" + burn.Label + "\" " + stale);
@@ -580,7 +609,7 @@ namespace FLTCOM.Execution
             string? stop = plan == null ? "it could not be planned again"
                 : !plan.CanApprove ? plan.Contingencies.First(c => c.Severity == Severity.Red).Text
                 : burns.Count == 0 ? "nothing is left to burn"
-                : FlightSafety.Stale(system, path, burns[0], burns.Count > 1 ? burns[1].StartUt : double.PositiveInfinity) is string still ? "the new plan " + still
+                : FlightSafety.Stale(system, path, burns[0], burns.Count > 1 ? burns[1].StartUt : double.PositiveInfinity, op.Change.Override) is string still ? "the new plan " + still
                 : CorrectionRule.Classify(op.Burns.Sum(b => b.DeltaV), plan.RequiredDeltaV - op.Burns.Skip(index).Sum(b => b.DeltaV)) == CorrectionVerdict.NeedsBriefing ? "the new plan needs " + plan.RequiredDeltaV.ToString("0.0", CultureInfo.InvariantCulture) + " m/s; brief it again"
                 : null;
             if (_executorOperation == op.Id)
@@ -721,7 +750,8 @@ namespace FLTCOM.Execution
             try
             {
                 VesselTask? target = op.Change.Rendezvous is RendezvousTarget meet && VesselTasks.Find(meet.VesselId) is Vessel found ? VesselTasks.Task(found, null) : null;
-                return BriefingBuilder.Build(op.Codename, op.Change, new[] { VesselTasks.Task(vessel, null, op.Change) }, Planetarium.GetUniversalTime(), target: target);
+                Briefing plan = BriefingBuilder.Build(op.Codename, op.Change, new[] { VesselTasks.Task(vessel, null, op.Change) }, Planetarium.GetUniversalTime(), target: target);
+                return op.Change.Override ? plan.Overridden() : plan;
             }
             catch (Exception e)
             {
@@ -764,6 +794,22 @@ namespace FLTCOM.Execution
             _executorBurn = -1;
         }
 
+        /// <summary>Whether a server is connected; logs and shows each change so the player knows why FLTCOM asks more.</summary>
+        private bool Shared()
+        {
+            bool shared = LunaMultiplayer.Connected;
+            if (shared != _shared)
+            {
+                _shared = shared;
+                string words = shared
+                    ? "FLTCOM server mode: it flies only the ship you fly, asks before switching and burns nothing in the background"
+                    : "FLTCOM single-player mode";
+                PluginFiles.Log(words);
+                ScreenMessages.PostScreenMessage(words, 8f, ScreenMessageStyle.UPPER_CENTER);
+            }
+            return shared;
+        }
+
         private ActiveView View()
         {
             GameScene scene = HighLogic.LoadedScene == GameScenes.FLIGHT ? GameScene.Flight
@@ -773,7 +819,7 @@ namespace FLTCOM.Execution
             Vessel? active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             if (active == null)
             {
-                return new ActiveView(scene, null, ActiveVesselCondition.StableOrbit, false);
+                return new ActiveView(scene, null, ActiveVesselCondition.StableOrbit, false, shared: Shared());
             }
             CelestialBody body = active.mainBody;
             double floor = body.atmosphere ? body.atmosphereDepth : body.pqsController != null ? body.pqsController.mapMaxHeight : 0;
@@ -786,7 +832,7 @@ namespace FLTCOM.Execution
                 _nextTurnLead = Time.realtimeSinceStartup + WatchInterval;
                 _turnLead = IgnitionTiming.TurnLead(AngularAcceleration(active));
             }
-            return new ActiveView(scene, VesselTasks.Id(active), condition, burning, _turnLead);
+            return new ActiveView(scene, VesselTasks.Id(active), condition, burning, _turnLead, Shared());
         }
 
         /// <summary>The weaker of pitch and yaw, rad/s², from the torque SAS can command and the vessel's moment of inertia; null on rails.</summary>

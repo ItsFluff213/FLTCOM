@@ -6,7 +6,10 @@ using FLTCOM.Core.Planning;
 using FLTCOM.Core.Protocol;
 using FLTCOM.Core.Telemetry;
 using Xunit;
+using LandingOutcome = FLTCOM.Core.Landing.LandingOutcome;
+using LandingPrediction = FLTCOM.Core.Landing.LandingPrediction;
 using LandingTarget = FLTCOM.Core.Landing.LandingTarget;
+using Vector3d = FLTCOM.Core.TwoBody.Vector3d;
 
 namespace FLTCOM.Core.Tests
 {
@@ -137,11 +140,98 @@ namespace FLTCOM.Core.Tests
             var fresh = new LandingMark("b", "FLTCOM B landing", "Mun", 0.3, 0.4);
             var finished = new LandingMark("c", "FLTCOM C landing", "Mun", 0.5, 0.6);
 
-            var (add, remove) = LandingWaypointPlan.Diff(new[] { keep, fresh }, new[] { new LandingMark("a", "FLTCOM A landing", "Mun", 0.1, 0.2), finished });
+            var (add, remove, move) = LandingWaypointPlan.Diff(new[] { keep, fresh }, new[] { new LandingMark("a", "FLTCOM A landing", "Mun", 0.1, 0.2), finished });
 
             Assert.Equal(new[] { fresh }, add);
             Assert.Equal(new[] { finished }, remove);
+            Assert.Empty(move);
             Assert.Empty(LandingWaypointPlan.Diff(Array.Empty<LandingMark>(), Array.Empty<LandingMark>()).Remove);
         }
+
+        private static LandingPrediction Prediction(double latitude, double longitude, LandingOutcome outcome = LandingOutcome.Landed) =>
+            new LandingPrediction(outcome, 1000, new Vector3d(0, 0, 0), latitude, longitude, 0, 0, 0);
+
+        [Fact]
+        public void AnApprovedLandingWithALandingPredictionAlsoMarksItsTouchdown()
+        {
+            var ops = new[]
+            {
+                Landing("flying", StepState.Executing, LandingTarget.At(0.1, 0.2)),
+                Landing("burning-up", StepState.Executing, LandingTarget.At(0.1, 0.2)),
+                Landing("unpredicted", StepState.Executing, LandingTarget.At(0.1, 0.2)),
+                Landing("draft", StepState.Briefed, LandingTarget.At(0.1, 0.2)),
+                Landing("done", StepState.Done, LandingTarget.At(0.1, 0.2)),
+            };
+            var predictions = new Dictionary<string, LandingPrediction>
+            {
+                ["flying"] = Prediction(0.11, 0.21),
+                ["burning-up"] = Prediction(0.11, 0.21, LandingOutcome.Aerobraked),
+                ["draft"] = Prediction(0.11, 0.21),
+                ["done"] = Prediction(0.11, 0.21),
+            };
+
+            List<LandingMark> wanted = LandingWaypointPlan.Wanted(ops, "Kerbin", vesselId => "Mun", id => predictions.TryGetValue(id, out LandingPrediction? p) ? p : null);
+
+            LandingMark touchdown = Assert.Single(wanted, m => m.Kind == LandingMarkKind.Touchdown);
+            Assert.Equal(("flying", "FLTCOM Ember touchdown", "Mun", 0.11, 0.21), (touchdown.OperationId, touchdown.Name, touchdown.Body, touchdown.Latitude, touchdown.Longitude));
+            Assert.Equal(new[] { "flying", "burning-up", "unpredicted" }, wanted.Where(m => m.Kind == LandingMarkKind.Target).Select(m => m.OperationId));
+        }
+
+        [Fact]
+        public void ATouchdownOnTheWayToThePadIsOnTheVesselsBody()
+        {
+            var ops = new[] { Landing("home", StepState.Executing, LandingTarget.LaunchPad) };
+
+            List<LandingMark> wanted = LandingWaypointPlan.Wanted(ops, "Kerbin", vesselId => "Kerbin", id => Prediction(-0.0017, -1.3));
+            List<LandingMark> lost = LandingWaypointPlan.Wanted(ops, "Kerbin", vesselId => null, id => Prediction(-0.0017, -1.3));
+
+            Assert.Equal(new[] { LandingMarkKind.Target, LandingMarkKind.Touchdown }, wanted.Select(m => m.Kind));
+            Assert.Equal(new[] { LandingMarkKind.Target }, lost.Select(m => m.Kind));
+        }
+
+        [Fact]
+        public void ADriftingTouchdownMovesItsWaypointInsteadOfPlacingAnother()
+        {
+            var placedTarget = new LandingMark("a", "FLTCOM A landing", "Mun", 0.1, 0.2);
+            var placedTouchdown = new LandingMark("a", "FLTCOM A touchdown", "Mun", 0.1, 0.2, LandingMarkKind.Touchdown);
+            var drifted = new LandingMark("a", "FLTCOM A touchdown", "Mun", 0.1, 0.2 + 5 * LandingWaypointPlan.MoveAngle, LandingMarkKind.Touchdown);
+            var jittered = new LandingMark("a", "FLTCOM A touchdown", "Mun", 0.1 + LandingWaypointPlan.MoveAngle / 2, 0.2, LandingMarkKind.Touchdown);
+
+            var (add, remove, move) = LandingWaypointPlan.Diff(new[] { placedTarget, drifted }, new[] { placedTarget, placedTouchdown });
+            var still = LandingWaypointPlan.Diff(new[] { placedTarget, jittered }, new[] { placedTarget, placedTouchdown });
+
+            Assert.Empty(add);
+            Assert.Empty(remove);
+            LandingMarkMove step = Assert.Single(move);
+            Assert.Same(placedTouchdown, step.From);
+            Assert.Same(drifted, step.To);
+            Assert.Empty(still.Add);
+            Assert.Empty(still.Remove);
+            Assert.Empty(still.Move);
+        }
+
+        [Fact]
+        public void TheTouchdownGoesWhenTheLandingEndsAndTheTargetStays()
+        {
+            var target = new LandingMark("a", "FLTCOM A landing", "Mun", 0.1, 0.2);
+            var touchdown = new LandingMark("a", "FLTCOM A touchdown", "Mun", 0.1, 0.2, LandingMarkKind.Touchdown);
+            var renamed = new LandingMark("a", "FLTCOM B touchdown", "Mun", 0.1, 0.2, LandingMarkKind.Touchdown);
+
+            var gone = LandingWaypointPlan.Diff(new[] { target }, new[] { target, touchdown });
+            var swapped = LandingWaypointPlan.Diff(new[] { target, renamed }, new[] { target, touchdown });
+
+            Assert.Equal(new[] { touchdown }, gone.Remove);
+            Assert.Empty(gone.Add);
+            Assert.Equal(new[] { renamed }, swapped.Add);
+            Assert.Equal(new[] { touchdown }, swapped.Remove);
+        }
+
+        [Theory]
+        [InlineData("FLTCOM Ember touchdown", true)]
+        [InlineData("FLTCOM Ember landing", false)]
+        [InlineData("Ember touchdown", false)]
+        [InlineData("Jeb's crater", false)]
+        public void TouchdownWaypointsAreToldByName(string name, bool touchdown) =>
+            Assert.Equal(touchdown, LandingWaypointPlan.IsTouchdownName(name));
     }
 }

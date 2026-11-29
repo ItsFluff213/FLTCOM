@@ -32,28 +32,36 @@ namespace FLTCOM.Core.Planning
         /// </summary>
         public static BPlane? Of(double mu, StateVector s)
         {
-            double r = s.Position.Magnitude;
-            double vInf2 = Vector3d.Dot(s.Velocity, s.Velocity) - 2 * mu / r;
+            if (Frame(mu, s) is not (Vector3d incoming, Vector3d tAxis, Vector3d rAxis))
+            {
+                return null;
+            }
+            double vInf2 = Vector3d.Dot(s.Velocity, s.Velocity) - 2 * mu / s.Position.Magnitude;
+            Vector3d h = Vector3d.Cross(s.Position, s.Velocity);
+            Vector3d b = Vector3d.Cross(incoming, h.Normalized) * (h.Magnitude / Math.Sqrt(vInf2));
+            return new BPlane(Vector3d.Dot(b, tAxis), Vector3d.Dot(b, rAxis), vInf2, Math.Asin(Math.Max(-1, Math.Min(1, incoming.Z))));
+        }
+
+        /// <summary>The incoming asymptote's direction of travel and the T and R axes of the B-plane across it; null if the conic is closed.</summary>
+        public static (Vector3d Incoming, Vector3d T, Vector3d R)? Frame(double mu, StateVector s)
+        {
+            double vInf2 = Vector3d.Dot(s.Velocity, s.Velocity) - 2 * mu / s.Position.Magnitude;
             Vector3d eVec = Kepler.EccentricityVector(mu, s);
             double e = eVec.Magnitude;
             if (vInf2 <= 0 || e <= 1)
             {
                 return null;
             }
-            Vector3d h = Vector3d.Cross(s.Position, s.Velocity);
-            Vector3d hHat = h.Normalized;
+            Vector3d hHat = Vector3d.Cross(s.Position, s.Velocity).Normalized;
             Vector3d eHat = eVec / e;
             Vector3d incoming = eHat / e + Vector3d.Cross(hHat, eHat) * (Math.Sqrt(e * e - 1) / e);
-            Vector3d b = Vector3d.Cross(incoming, hHat) * (h.Magnitude / Math.Sqrt(vInf2));
-            Vector3d pole = new Vector3d(0, 0, 1);
-            Vector3d tAxis = Vector3d.Cross(incoming, pole);
+            Vector3d tAxis = Vector3d.Cross(incoming, new Vector3d(0, 0, 1));
             if (tAxis.Magnitude < 1e-9)
             {
                 tAxis = Vector3d.Cross(incoming, Vector3d.UnitX);
             }
             tAxis = tAxis.Normalized;
-            Vector3d rAxis = Vector3d.Cross(incoming, tAxis);
-            return new BPlane(Vector3d.Dot(b, tAxis), Vector3d.Dot(b, rAxis), vInf2, Math.Asin(Math.Max(-1, Math.Min(1, incoming.Z))));
+            return (incoming, tAxis, Vector3d.Cross(incoming, tAxis));
         }
 
         /// <summary>The miss distance that brings a pass of excess speed squared <paramref name="vInf2"/> to periapsis radius <paramref name="rp"/>.</summary>
@@ -109,27 +117,37 @@ namespace FLTCOM.Core.Planning
             }
             (double aimT, double aimR) = Aim(mu, start.Value, rp, inclination);
             double tolerance = Math.Max(100, 0.002 * BPlane.ImpactParameter(mu, rp, start.Value.ExcessSpeedSquared));
-            var x = new Vector3d(0, 0, 0);
-            BPlane current = start.Value;
-            for (int i = 0; i < Iterations; i++)
+            return Steer(burn => Miss(system, at, burn, target, horizon) is BPlane b ? (b.T - aimT, b.R - aimR) : null, new Vector3d(0, 0, 0), tolerance, maxDeltaV);
+        }
+
+        /// <summary>
+        /// The burn (prograde, normal, radial) nearest <paramref name="from"/> that brings both of <paramref name="error"/>'s figures to zero:
+        /// Gauss-Newton, finite-difference Jacobian, minimum-norm steps. Null if no burn under <paramref name="maxDeltaV"/> gets
+        /// within <paramref name="tolerance"/>, or the error is lost on the way.
+        /// </summary>
+        public static Vector3d? Steer(Func<Vector3d, (double X, double Y)?> error, Vector3d from, double tolerance, double maxDeltaV, int iterations = Iterations)
+        {
+            Vector3d x = from;
+            if (error(x) is not (double, double) current)
             {
-                double f1 = current.T - aimT;
-                double f2 = current.R - aimR;
-                double error = Math.Sqrt(f1 * f1 + f2 * f2);
-                if (error < tolerance)
+                return null;
+            }
+            for (int i = 0; i < iterations; i++)
+            {
+                (double f1, double f2) = current;
+                double size = Math.Sqrt(f1 * f1 + f2 * f2);
+                if (size < tolerance)
                 {
                     return x;
                 }
                 var columns = new Vector3d[3];
                 for (int k = 0; k < 3; k++)
                 {
-                    Vector3d probe = x + Axis(k) * Probe;
-                    BPlane? moved = Miss(system, at, probe, target, horizon);
-                    if (moved == null)
+                    if (error(x + Axis(k) * Probe) is not (double m1, double m2))
                     {
                         return null;
                     }
-                    columns[k] = new Vector3d((moved.Value.T - current.T) / Probe, (moved.Value.R - current.R) / Probe, 0);
+                    columns[k] = new Vector3d((m1 - f1) / Probe, (m2 - f2) / Probe, 0);
                 }
                 // J is 2x3; the minimum-norm step is -J^T (J J^T)^-1 f.
                 double a = Row(columns, 0, 0), b = Row(columns, 0, 1), d = Row(columns, 1, 1);
@@ -148,15 +166,11 @@ namespace FLTCOM.Core.Planning
                 for (int halving = 0; halving < 8 && !accepted; halving++)
                 {
                     Vector3d trial = x + step;
-                    if (trial.Magnitude <= maxDeltaV)
+                    if (trial.Magnitude <= maxDeltaV && error(trial) is (double t1, double t2) && Math.Sqrt(t1 * t1 + t2 * t2) < size)
                     {
-                        BPlane? moved = Miss(system, at, trial, target, horizon);
-                        if (moved != null && Distance(moved.Value, aimT, aimR) < error)
-                        {
-                            x = trial;
-                            current = moved.Value;
-                            accepted = true;
-                        }
+                        x = trial;
+                        current = (t1, t2);
+                        accepted = true;
                     }
                     step /= 2;
                 }
@@ -165,7 +179,7 @@ namespace FLTCOM.Core.Planning
                     return null;
                 }
             }
-            return Distance(current, aimT, aimR) < 10 * tolerance ? x : (Vector3d?)null;
+            return Math.Sqrt(current.X * current.X + current.Y * current.Y) < 10 * tolerance ? x : (Vector3d?)null;
         }
 
         private static BPlane? Miss(SolarSystem system, Patch at, Vector3d burn, string target, double horizon)
@@ -185,7 +199,5 @@ namespace FLTCOM.Core.Planning
             }
             return sum;
         }
-
-        private static double Distance(BPlane b, double t, double r) => Math.Sqrt((b.T - t) * (b.T - t) + (b.R - r) * (b.R - r));
     }
 }

@@ -38,8 +38,8 @@ body:
     id: version
     attributes:
       label: FLTCOM version
-      description: The display header shows it after LINK, for example FLTCOM 0.1.0.
-      placeholder: "0.1.0"
+      description: The display header shows it after LINK, for example FLTCOM 0.2.0.
+      placeholder: "0.2.0"
     validations:
       required: true
   - type: textarea

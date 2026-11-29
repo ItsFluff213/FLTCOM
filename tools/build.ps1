@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
-    [switch]$Clean
+    [switch]$Clean,
+    # Adds the placeholder background music to the display. For your own builds only: a release never ships it.
+    [switch]$Dev
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,14 +46,25 @@ try {
     if (-not (Test-Path (Join-Path $root 'display/node_modules'))) {
         Invoke-Native 'npm ci' { npm --prefix display ci --no-audit --no-fund }
     }
+    $env:VITE_FLTCOM_DEV_MUSIC = if ($Dev) { '1' } else { '0' }
     Invoke-Native 'display build' { npm --prefix display run build }
 
     Invoke-Native 'fonts' { node tools/copy-fonts.mjs $package }
 
-    Invoke-Native 'package check' { node tools/check-package.mjs $package }
+    Write-Host '== icons and licence'
+    New-Item -ItemType Directory -Force (Join-Path $package 'Icons') | Out-Null
+    Copy-Item (Join-Path $root 'assets/logo/toolbar.png') (Join-Path $package 'Icons/toolbar.png')
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $package 'LICENSE')
+
+    $checkArgs = @()
+    if ($Dev) {
+        $checkArgs += '--dev-music'
+    }
+    Invoke-Native 'package check' { node tools/check-package.mjs $package @checkArgs }
 
     Write-Host 'FLTCOM build ok'
 }
 finally {
+    Remove-Item Env:VITE_FLTCOM_DEV_MUSIC -ErrorAction SilentlyContinue
     Pop-Location
 }

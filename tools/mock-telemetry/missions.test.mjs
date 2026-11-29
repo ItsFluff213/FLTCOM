@@ -4,20 +4,20 @@ import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CHANGE_KINDS, parseServerMessage } from "../../display/src/protocol.gen.ts";
-import { createMissions, descentAt, landingSpot } from "./missions.mjs";
+import { createMissions, descentAt, landingSpot, overrideSafety } from "./missions.mjs";
 
 const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../tests/fixtures/telemetry");
 const fleet = JSON.parse(readFileSync(join(dir, "kerbin-small.json"), "utf8"));
 const valid = (message) => assert.equal(parseServerMessage(JSON.stringify({ ...message, protocolVersion: fleet.protocolVersion })).ok, true, JSON.stringify(message).slice(0, 300));
-const land = (site, latitude = 0, longitude = 0) => ({ kind: "land", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: { site, latitude, longitude }, autoSystems: null, endOfLife: null });
+const land = (site, latitude = 0, longitude = 0) => ({ kind: "land", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: { site, latitude, longitude, exact: null }, autoSystems: null, endOfLife: null, override: null });
 const brief = (vesselId, change) => ({ type: "brief", requestId: 1, vesselId, groupId: null, change, codename: null, pinnedStage: null });
 
 describe("mock briefing for every operation kind", () => {
-  const blank = { altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null };
+  const blank = { altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null };
   const fields = {
     changeApoapsis: { altitude: 300_000 }, changePeriapsis: { altitude: 75_000 }, changeInclination: { inclination: 0.2 }, circularOrbit: { altitude: 150_000 },
     raiseApoapsis: { altitude: 50_000 }, spreadEvenly: { altitude: 150_000 }, transfer: { body: "Mun", altitude: 30_000 }, rendezvous: { targetVesselId: 1102 },
-    dock: { targetVesselId: 1102 }, land: { landing: { site: "launchPad", latitude: 0, longitude: 0 } }, deployConstellation: { altitude: 150_000 },
+    dock: { targetVesselId: 1102 }, land: { landing: { site: "launchPad", latitude: 0, longitude: 0, exact: null } }, deployConstellation: { altitude: 150_000 },
   };
 
   for (const kind of CHANGE_KINDS) {
@@ -39,7 +39,7 @@ describe("mock briefing for every operation kind", () => {
 });
 
 describe("mock flight safety", () => {
-  const circularize = { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null };
+  const circularize = { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null };
   it("holds an operation on impact course and lets a recovery on the same vessel supersede it", () => {
     const missions = createMissions();
     const first = missions.brief(fleet, brief(1107, circularize));
@@ -57,6 +57,25 @@ describe("mock flight safety", () => {
     assert.equal(snapshot.operations[0].state, "aborted");
     assert.equal(snapshot.operations[0].alarm, null);
     assert.equal(snapshot.operations.at(-1).state, "waiting");
+  });
+});
+
+describe("mock direct landing", () => {
+  it("lands on the Mun straight from Kerbin orbit and weighs it against capturing first", () => {
+    const briefing = createMissions().brief(fleet, brief(1101, { ...land("custom", 0.05, 1), body: "Mun" }));
+    valid(briefing);
+    assert.equal(briefing.error, null);
+    assert.deepEqual(briefing.burns.map((burn) => burn.label), ["LEAVE FOR MUN", "LANDING AIM", "DESCENT"]);
+    assert.equal(briefing.approach.body, "Mun");
+    assert.ok(briefing.approach.arrivalSpeed > 500);
+    assert.ok(Math.abs(briefing.approach.deltaV - briefing.requiredDeltaV) < 1e-6);
+    assert.ok(briefing.approach.captureDeltaV > 0);
+  });
+
+  it("refuses a body with air", () => {
+    const briefing = createMissions().brief(fleet, brief(1101, { ...land("custom", 0, 0), body: "Duna" }));
+    valid(briefing);
+    assert.match(briefing.error ?? briefing.contingencies.map((note) => note.text).join(" "), /ATMOSPHERE|ONLY MOONS/);
   });
 });
 
@@ -85,6 +104,30 @@ describe("mock landing", () => {
     const pad = missions.brief(fleet, brief(1107, land("launchPad")));
     valid(pad);
     assert.match(pad.error, /HOME PLANET/);
+  });
+
+  it("checks the ground at a custom target and aims a steep one at the flat spot nearby, or warns amber when asked for the exact spot", () => {
+    const DEG = Math.PI / 180;
+    const steep = createMissions().brief(fleet, brief(1107, land("custom", 0.1 * DEG, 0.5 * DEG)));
+    valid(steep);
+    assert.ok(steep.siteCheck.slope > steep.siteCheck.limit);
+    assert.ok(steep.siteCheck.flatSpot.slope <= steep.siteCheck.limit);
+    assert.ok(steep.siteCheck.flatSpot.distance <= steep.siteCheck.searchRadius);
+    assert.equal(steep.siteCheck.aimedAtFlatSpot, true);
+    assert.equal(steep.change.landing.latitude, steep.siteCheck.flatSpot.latitude);
+    assert.ok(!steep.contingencies.some((note) => note.text.startsWith("landing site")), "aimed at the flat spot, nothing to warn of");
+    const exact = createMissions().brief(fleet, brief(1107, { ...land("custom", 0.1 * DEG, 0.5 * DEG), landing: { site: "custom", latitude: 0.1 * DEG, longitude: 0.5 * DEG, exact: true } }));
+    valid(exact);
+    assert.equal(exact.siteCheck.aimedAtFlatSpot, false);
+    assert.equal(exact.change.landing.latitude, 0.1 * DEG);
+    assert.ok(exact.contingencies.some((note) => note.severity === "amber" && /^landing site slopes .*use flat spot$/.test(note.text)));
+    assert.ok(!exact.contingencies.some((note) => note.severity === "red" && note.text.startsWith("landing site")), "a steep site warns but does not block");
+    const { latitude, longitude } = steep.siteCheck.flatSpot;
+    const moved = createMissions().brief(fleet, brief(1107, land("custom", latitude, longitude)));
+    assert.ok(moved.siteCheck.slope <= moved.siteCheck.limit, "the flat spot checks flat when briefed");
+    assert.ok(!moved.contingencies.some((note) => note.text.startsWith("landing site")));
+    const pad = createMissions().brief(fleet, brief(1101, land("launchPad")));
+    assert.equal(pad.siteCheck, null);
   });
 });
 
@@ -124,5 +167,18 @@ describe("mock descent", () => {
     operation = snapshot.operations[0];
     assert.equal(operation.state, "hold");
     assert.equal(operation.alarm.kind, "impact");
+  });
+});
+
+describe("override safety", () => {
+  const red = { burns: [{ deltaV: 1 }], contingencies: [{ severity: "red", vesselId: 1, text: "NO COMMNET LINK" }], canApprove: false };
+  it("demotes reds to amber and allows approval when the request overrides", () => {
+    const done = overrideSafety(red, { override: true });
+    assert.equal(done.canApprove, true);
+    assert.deepEqual(done.contingencies, [{ severity: "amber", vesselId: 1, text: "OVERRIDDEN: NO COMMNET LINK" }]);
+  });
+  it("leaves the briefing alone without an override or without burns", () => {
+    assert.equal(overrideSafety(red, { override: null }), red);
+    assert.equal(overrideSafety({ ...red, burns: [] }, { override: true }).canApprove, false);
   });
 });

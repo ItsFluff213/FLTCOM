@@ -46,7 +46,7 @@ namespace FLTCOM.Core.Planning
     /// <summary>What the operator wants the orbit to become. Target is an altitude in metres, or an inclination in radians.</summary>
     public sealed class OrbitChange
     {
-        public OrbitChange(OrbitChangeKind kind, double target = 0, LaunchTarget? launch = null, RendezvousTarget? rendezvous = null, string? destination = null, double? arrivalInclination = null, LandingTarget? landing = null, bool autoSystems = true, bool thenLand = false, RingPlane? ring = null, EndOfLife endOfLife = EndOfLife.Auto)
+        public OrbitChange(OrbitChangeKind kind, double target = 0, LaunchTarget? launch = null, RendezvousTarget? rendezvous = null, string? destination = null, double? arrivalInclination = null, LandingTarget? landing = null, bool autoSystems = true, bool thenLand = false, RingPlane? ring = null, EndOfLife endOfLife = EndOfLife.Auto, bool overrideSafety = false)
         {
             if (kind == OrbitChangeKind.Transfer && string.IsNullOrEmpty(destination))
             {
@@ -63,7 +63,7 @@ namespace FLTCOM.Core.Planning
             Kind = kind;
             Target = kind == OrbitChangeKind.Launch ? launch!.Apoapsis : Meets(kind) ? 0 : target;
             LaunchTarget = kind == OrbitChangeKind.Launch ? launch : null;
-            Destination = kind == OrbitChangeKind.Transfer ? destination : null;
+            Destination = kind == OrbitChangeKind.Transfer || kind == OrbitChangeKind.Land ? destination : null;
             ArrivalInclination = kind == OrbitChangeKind.Transfer ? arrivalInclination : null;
             Rendezvous = Meets(kind) ? rendezvous : null;
             Landing = kind == OrbitChangeKind.Land ? landing ?? LandingTarget.LaunchPad : null;
@@ -71,6 +71,7 @@ namespace FLTCOM.Core.Planning
             ThenLand = kind == OrbitChangeKind.Transfer && thenLand;
             Ring = kind == OrbitChangeKind.DeployConstellation ? ring ?? RingPlane.Equatorial : null;
             EndOfLife = kind == OrbitChangeKind.DeployConstellation ? endOfLife : EndOfLife.Auto;
+            Override = overrideSafety;
         }
 
         /// <summary>The plane a deployment's ring lies in; null for every other kind.</summary>
@@ -92,13 +93,26 @@ namespace FLTCOM.Core.Planning
         public bool AutoSystems { get; }
 
         public OrbitChange WithAutoSystems(bool on) =>
-            on == AutoSystems ? this : new OrbitChange(Kind, Target, LaunchTarget, Rendezvous, Destination, ArrivalInclination, Landing, on, ThenLand, Ring, EndOfLife);
+            on == AutoSystems ? this : new OrbitChange(Kind, Target, LaunchTarget, Rendezvous, Destination, ArrivalInclination, Landing, on, ThenLand, Ring, EndOfLife, Override);
+
+        /// <summary>The player approves the plan despite its red contingencies, which show as amber, and FLTCOM raises no crash alarms for it.</summary>
+        public bool Override { get; }
+
+        public OrbitChange WithOverride(bool on) =>
+            on == Override ? this : new OrbitChange(Kind, Target, LaunchTarget, Rendezvous, Destination, ArrivalInclination, Landing, AutoSystems, ThenLand, Ring, EndOfLife, on);
 
         public static OrbitChange Deploy(double altitude, RingPlane? ring = null, EndOfLife endOfLife = EndOfLife.Auto) => new OrbitChange(OrbitChangeKind.DeployConstellation, altitude, ring: ring, endOfLife: endOfLife);
 
         public static OrbitChange HomeTo(string body, double altitude) => new OrbitChange(OrbitChangeKind.Transfer, altitude, destination: body, thenLand: true);
 
         public static OrbitChange Land(LandingTarget target) => new OrbitChange(OrbitChangeKind.Land, landing: target);
+
+        /// <summary>A landing on <paramref name="body"/> flown straight from an orbit around another body, with no capture orbit between.</summary>
+        public static OrbitChange LandOn(string body, LandingTarget target) => new OrbitChange(OrbitChangeKind.Land, destination: body, landing: target);
+
+        /// <summary>The same landing put down at <paramref name="target"/> instead.</summary>
+        public OrbitChange WithLanding(LandingTarget target) =>
+            new OrbitChange(Kind, Target, LaunchTarget, Rendezvous, Destination, ArrivalInclination, target, AutoSystems, ThenLand, Ring, EndOfLife, Override);
 
         public OrbitChangeKind Kind { get; }
 
@@ -107,7 +121,7 @@ namespace FLTCOM.Core.Planning
         /// <summary>The orbit a launch reaches; null for every other kind.</summary>
         public LaunchTarget? LaunchTarget { get; }
 
-        /// <summary>The body a transfer flies to; null for every other kind.</summary>
+        /// <summary>The body a transfer flies to, or a direct landing lands on; null for every other kind and for a landing from orbit.</summary>
         public string? Destination { get; }
 
         /// <summary>For a transfer, the inclination of the orbit at the destination, in radians; null takes whatever the pass gives, prograde.</summary>
@@ -153,7 +167,7 @@ namespace FLTCOM.Core.Planning
             OrbitChangeKind.Transfer => "transfer to " + Destination + ", orbit at " + Km(Target) + (ArrivalInclination is double i ? ", inclined " + Briefing.F(Angles.ToDegrees(i), "0.#") + " deg" : string.Empty),
             OrbitChangeKind.Rendezvous => "rendezvous with " + Rendezvous!.Name,
             OrbitChangeKind.Dock => "dock with " + Rendezvous!.Name,
-            OrbitChangeKind.Land => Landing!.Describe(),
+            OrbitChangeKind.Land => Destination == null ? Landing!.Describe() : Landing!.Describe() + " on " + Destination + ", straight from orbit around another body",
             OrbitChangeKind.DeployConstellation => "deploy constellation at " + Km(Target) + (Ring!.IsEquatorial ? string.Empty : ", " + Ring.Describe()),
             _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null),
         };
@@ -243,6 +257,9 @@ namespace FLTCOM.Core.Planning
         }
 
         public static OrbitPlan Success(IReadOnlyList<ImpulsiveBurn> burns, OrbitElements final) => new OrbitPlan(burns, final, null);
+
+        /// <summary>Burns that leave the vessel on a pass with no closed orbit at the end.</summary>
+        public static OrbitPlan Passing(IReadOnlyList<ImpulsiveBurn> burns) => new OrbitPlan(burns, null, null);
 
         public static OrbitPlan Failure(string error) => new OrbitPlan(Array.Empty<ImpulsiveBurn>(), null, error);
     }

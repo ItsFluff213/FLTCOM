@@ -87,12 +87,61 @@ describe("mock telemetry server", () => {
     assert.equal(received[9].nonce, 3);
   });
 
+  it("sends CommNet links, and none with --commnet-off", async () => {
+    for (const [extra, expectLinks] of [[[], true], [["--commnet-off"], false]]) {
+      const port = await startMock(...extra);
+      const { socket, received, opened } = openSocket(port);
+      await opened;
+      await wait(300);
+      const fleet = received.find((message) => message.type === "fleet");
+      assert.equal(parseServerMessage(JSON.stringify(fleet)).ok, true);
+      if (expectLinks) {
+        assert.ok(fleet.comms.links.some((link) => link.to === "station:KSC"));
+        assert.ok(fleet.comms.stations.length >= 1);
+      } else {
+        assert.equal(fleet.comms, null);
+      }
+      socket.close();
+    }
+  });
+
+  it("answers a surface request with coverage and relief tiles, skipping tiles that do not exist", async () => {
+    const port = await startMock();
+    const { socket, received, opened } = openSocket(port);
+    await opened;
+    socket.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "surfaceRequest", body: "Mun", tiles: [{ level: 0, x: 0, y: 0 }, { level: 0, x: 1, y: 0 }, { level: 0, x: 9, y: 0 }] }));
+    await wait(400);
+    const fleet = received.find((message) => message.type === "fleet");
+    assert.equal(fleet.scanSat, true);
+    const coverage = received.find((message) => message.type === "scanCoverage");
+    assert.equal(coverage.body, "Mun");
+    assert.ok(coverage.fraction > 0 && coverage.fraction < 1);
+    const tiles = received.filter((message) => message.type === "relief");
+    assert.deepEqual(tiles.map((tile) => tile.x), [0, 1]);
+    for (const message of [coverage, ...tiles]) {
+      assert.equal(parseServerMessage(JSON.stringify(message)).ok, true);
+    }
+    socket.close();
+  });
+
+  it("acts as if SCANsat were absent with --no-scansat: no coverage, relief everywhere", async () => {
+    const port = await startMock("--no-scansat");
+    const { socket, received, opened } = openSocket(port);
+    await opened;
+    socket.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "surfaceRequest", body: "Mun", tiles: [{ level: 0, x: 0, y: 0 }] }));
+    await wait(300);
+    assert.equal(received.find((message) => message.type === "fleet").scanSat, false);
+    assert.equal(received.some((message) => message.type === "scanCoverage"), false);
+    assert.equal(received.filter((message) => message.type === "relief").length, 1);
+    socket.close();
+  });
+
   it("briefs a launch only for the rocket on the pad", async () => {
     const port = await startMock();
     const { socket, received, opened } = openSocket(port);
     await opened;
     const send = (message) => socket.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, ...message }));
-    const launch = { kind: "launch", altitude: 80000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null };
+    const launch = { kind: "launch", altitude: 80000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null };
     send({ type: "brief", requestId: 21, vesselId: 1105, change: launch, groupId: null, codename: null, pinnedStage: null });
     send({ type: "brief", requestId: 22, vesselId: 1101, change: launch, groupId: null, codename: null, pinnedStage: null });
     await wait(300);
@@ -112,7 +161,7 @@ describe("mock telemetry server", () => {
     await opened;
     const send = (message) => socket.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, ...message }));
     const last = (type) => received.findLast((message) => message.type === type);
-    send({ type: "brief", requestId: 7, vesselId: 1101, change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null }, groupId: null, codename: null, pinnedStage: null });
+    send({ type: "brief", requestId: 7, vesselId: 1101, change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null }, groupId: null, codename: null, pinnedStage: null });
     await wait(300);
     const briefing = last("briefing");
     assert.equal(parseServerMessage(JSON.stringify(briefing)).ok, true);
@@ -138,7 +187,7 @@ describe("mock telemetry server", () => {
     const port = await startMock();
     const { socket, received, opened } = openSocket(port);
     await opened;
-    socket.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "brief", requestId: 1, vesselId: 1102, change: { kind: "circularOrbit", altitude: 40000000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null }, groupId: null, codename: null, pinnedStage: null }));
+    socket.send(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "brief", requestId: 1, vesselId: 1102, change: { kind: "circularOrbit", altitude: 40000000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null }, groupId: null, codename: null, pinnedStage: null }));
     await wait(300);
     const briefing = received.findLast((message) => message.type === "briefing");
     assert.equal(briefing.canApprove, false);

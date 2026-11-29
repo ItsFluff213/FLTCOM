@@ -1,16 +1,21 @@
 using System;
 using System.Linq;
 using FLTCOM.Core.AutoSystems;
+using FLTCOM.Core.Execution;
 using FLTCOM.Core.Missions;
 using UnityEngine;
+using CoreState = FLTCOM.Core.TwoBody.StateVector;
 
 namespace FLTCOM.Guidance
 {
     /// <summary>
     /// Flies one planned burn on the active vessel through a stock maneuver node: SAS points at the node, the throttle
-    /// falls off over the last second and a half of thrust, and the burn stops under 0.1 m/s left. A flamed-out stage
-    /// is dropped and the burn goes on with the next one. With auto systems on, the auto-stager drops spent boosters and
-    /// empty tanks during the burn, and a launch jettisons its fairings before burning.
+    /// falls off over the last second and a half of thrust, and the burn stops under 0.1 m/s left. A launch's in-plane
+    /// finishing burn steers instead on <see cref="ShapeBurn"/>, from where the vessel is toward the planned orbit, so a
+    /// late burn or a game clock that jumps (Luna Multiplayer time sync) cannot tilt the orbit it ends on; the node then
+    /// only shows the plan on the map. A flamed-out stage is dropped and the burn goes on with the next one. With auto
+    /// systems on, the auto-stager drops spent boosters and empty tanks during the burn, and a launch jettisons its
+    /// fairings before burning.
     /// </summary>
     public sealed class NodeExecutor : IGuidance
     {
@@ -25,6 +30,7 @@ namespace FLTCOM.Guidance
         private readonly PlannedBurn _burn;
         private readonly AutoStager? _stager;
         private readonly SystemsPilot? _systems;
+        private readonly (double Periapsis, double Apoapsis)? _shape;
         private ManeuverNode? _node;
         private Vector3d _initialDirection;
         private double _initialDeltaV;
@@ -42,6 +48,7 @@ namespace FLTCOM.Guidance
             _burn = burn;
             _stager = autoSystems ? new AutoStager(vessel) : null;
             _systems = autoSystems && launch ? new SystemsPilot(vessel, AutoPhase.Burn, fairings: true) : null;
+            _shape = launch ? ShapeBurn.Target(burn) : null;
             _vessel.OnFlyByWire += Drive;
         }
 
@@ -58,7 +65,7 @@ namespace FLTCOM.Guidance
 
         public string Note { get; private set; } = "";
 
-        public double Remaining => _node == null ? _burn.DeltaV : _node.GetBurnVector(_vessel.orbit).magnitude;
+        public double Remaining => _shape == null && _node == null ? _burn.DeltaV : BurnVector().magnitude;
 
         /// <summary>Places the node if needed and points the vessel at it with the throttle closed.</summary>
         public void Point()
@@ -66,14 +73,14 @@ namespace FLTCOM.Guidance
             EnsureNode();
             _systems?.Tick();
             _throttle = 0;
-            HoldAttitude();
+            HoldAttitude(_shape == null ? (Vector3d?)null : BurnVector());
         }
 
         public GuidanceStatus Tick()
         {
             EnsureNode();
             _systems?.Tick();
-            Vector3d burnVector = _node!.GetBurnVector(_vessel.orbit);
+            Vector3d burnVector = BurnVector();
             if (!_burning)
             {
                 _burning = true;
@@ -81,7 +88,7 @@ namespace FLTCOM.Guidance
                 _initialDeltaV = burnVector.magnitude;
                 _deadline = Planetarium.GetUniversalTime() + 2 * _burn.Duration + 60;
             }
-            HoldAttitude();
+            HoldAttitude(burnVector);
 
             double remaining = burnVector.magnitude;
             DeltaVDone = Math.Max(0, _initialDeltaV - remaining);
@@ -108,7 +115,7 @@ namespace FLTCOM.Guidance
             if (!_holdingAttitude && remaining < acceleration * FinalPhase)
             {
                 _holdingAttitude = true;
-                HoldAttitude();
+                HoldAttitude(burnVector);
             }
 
             Vector3d forward = _vessel.ReferenceTransform.up;
@@ -178,11 +185,38 @@ namespace FLTCOM.Guidance
         }
 
         /// <summary>
-        /// Every frame, so a stray SAS key (T, F) or a click on another SAS mode cannot turn the vessel off its burn:
-        /// SAS stays on, pointing at the node, or holding still for the last second and a half.
+        /// The velocity still to gain, in the world frame: from the live state toward the planned orbit on a
+        /// <see cref="ShapeBurn"/> burn, from the node on every other.
         /// </summary>
-        private void HoldAttitude()
+        private Vector3d BurnVector()
         {
+            if (_shape is { } shape)
+            {
+                var now = new CoreState(InertialFrame.Position(_vessel), InertialFrame.Velocity(_vessel));
+                return InertialFrame.ToWorld(ShapeBurn.VelocityToGain(_vessel.mainBody.gravParameter, shape.Periapsis, shape.Apoapsis, now));
+            }
+            return _node!.GetBurnVector(_vessel.orbit);
+        }
+
+        /// <summary>
+        /// Every frame, so a stray SAS key (T, F) or a click on another SAS mode cannot turn the vessel off its burn:
+        /// SAS stays on, pointing at the node (on a <see cref="ShapeBurn"/> burn, locked on <paramref name="aim"/>), or
+        /// holding still for the last second and a half.
+        /// </summary>
+        private void HoldAttitude(Vector3d? aim)
+        {
+            if (_shape != null)
+            {
+                if (_holdingAttitude || aim == null)
+                {
+                    Steering.StabilityAssist(_vessel);
+                }
+                else
+                {
+                    Steering.Track(_vessel, aim.Value.normalized);
+                }
+                return;
+            }
             if (!_vessel.ActionGroups[KSPActionGroup.SAS])
             {
                 _vessel.ActionGroups.SetGroup(KSPActionGroup.SAS, true);

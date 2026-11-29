@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkPackage } from "./check-package.mjs";
@@ -42,6 +42,12 @@ describe("checkPackage", () => {
     const leaked = Buffer.from("x C:\\Users\\builder\\src\\obj\\FLTCOM.pdb x", "utf16le");
     assert.deepEqual(checkPackage(makePackage({ "FLTCOM.dll": leaked }), { homes }), ["contains the builder's home folder path: FLTCOM.dll"]);
     assert.deepEqual(checkPackage(makePackage({ "web/app.js": "/_/src/x.ts" }), { homes }), []);
+  });
+
+  it("refuses the dev-only music in a release, and allows it in a dev build", () => {
+    const root = makePackage({ "web/assets/index.js": 'localStorage.getItem("fltcom.music")' });
+    assert.deepEqual(checkPackage(root), ["contains the dev-only music, build without -Dev: web\\assets\\index.js".replaceAll("\\", sep)]);
+    assert.deepEqual(checkPackage(root, { devMusic: true }), []);
   });
 
   it("accepts a complete package", () => {

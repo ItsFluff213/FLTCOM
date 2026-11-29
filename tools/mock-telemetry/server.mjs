@@ -9,6 +9,7 @@ import { bodyTexture } from "./art.mjs";
 import { craftModel } from "./fixtures.mjs";
 import { createGroups, orbitAfterGroupBurn } from "./groups.mjs";
 import { createMissions } from "./missions.mjs";
+import { coverageMessage, reliefMessage, validTile } from "./surface.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -33,12 +34,14 @@ const { values: args } = parseArgs({
     "freeze-after": { type: "string" },
     web: { type: "string", default: join(root, "dist/GameData/FLTCOM/web") },
     feed: { type: "boolean", default: false },
+    "commnet-off": { type: "boolean", default: false },
+    "no-scansat": { type: "boolean", default: false },
   },
 });
 
 if (!args.fixture) {
   console.error(
-    "usage: npm --prefix tools/mock-telemetry start -- --fixture <name> [--port 47801] [--protocol-version N] [--freeze-after <seconds>] [--web <dir>] [--feed]",
+    "usage: npm --prefix tools/mock-telemetry start -- --fixture <name> [--port 47801] [--protocol-version N] [--freeze-after <seconds>] [--web <dir>] [--feed] [--commnet-off] [--no-scansat]",
   );
   process.exit(2);
 }
@@ -79,7 +82,11 @@ const missions = createMissions({
   },
 });
 let missionsDirty = false;
-let fleet = seed.message;
+let fleet = {
+  ...seed.message,
+  comms: args["commnet-off"] ? null : seed.message.comms,
+  scanSat: seed.message.scanSat && !args["no-scansat"],
+};
 
 const encode = (message) => JSON.stringify({ ...message, protocolVersion });
 const helloText = encode({ type: "hello", server: "mock-telemetry", saveName: args.fixture, snapshotInterval: TICK_SECONDS });
@@ -115,6 +122,44 @@ const CONTROLS = {
 };
 
 const artCache = new Map();
+const reliefCache = new Map();
+const RELIEF_LIMIT = 96;
+let reliefTimer = null;
+
+/** Like the plugin: cached tiles at once, the rest one at a time as if sampled over frames; a new request replaces the queue. */
+function answerSurface(client, request) {
+  const body = fleet.bodies.find((candidate) => candidate.name === request.body);
+  if (!body) {
+    return;
+  }
+  if (fleet.scanSat) {
+    client.sendText(encode(coverageMessage(body.name)));
+  }
+  clearTimeout(reliefTimer);
+  const waiting = [];
+  for (const { level, x, y } of request.tiles.slice(0, RELIEF_LIMIT)) {
+    if (!validTile(level, x, y)) {
+      continue;
+    }
+    const key = `${body.name}/${level}/${x}/${y}`;
+    if (reliefCache.has(key)) {
+      client.sendText(reliefCache.get(key));
+    } else {
+      waiting.push({ key, level, x, y });
+    }
+  }
+  const next = () => {
+    const tile = waiting.shift();
+    if (!tile) {
+      return;
+    }
+    const text = reliefCache.get(tile.key) ?? encode(reliefMessage(body.name, body.highestTerrainAltitude, tile.level, tile.x, tile.y));
+    reliefCache.set(tile.key, text);
+    client.sendText(text);
+    reliefTimer = setTimeout(next, 15);
+  };
+  next();
+}
 
 /** Stands in for the art the plugin makes from the running game: body textures and craft models. */
 function serveArt(path) {
@@ -215,6 +260,9 @@ server.on("upgrade", (request, socket) => {
       case "resume":
         missions.resume(message.operationId, fleet.ut);
         missionsDirty = true;
+        break;
+      case "surfaceRequest":
+        answerSurface(client, message);
         break;
       case "answer": {
         const warpTo = missions.answer(message);

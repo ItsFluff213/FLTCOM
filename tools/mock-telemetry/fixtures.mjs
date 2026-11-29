@@ -203,10 +203,38 @@ const KERBIN_SMALL_MARKERS = [
   marker("contract:9b7d41c3", "Site Gamma Mun", "contract", "Mun", -14.2, 112.5),
   marker("flag:1190", "First Footprint", "flag", "Mun", 0.67, -38.9),
   marker("vessel:1103", "Mun Lander 2", "vessel", "Mun", 3.2, -51.7),
+  marker("vessel:1111", "Mun Base Prime", "vessel", "Mun", 3.45, -51.2),
+  marker("vessel:1112", "Mun Rover 1", "vessel", "Mun", 2.9, -52.3),
+  marker("vessel:1113", "KSC Rover", "vessel", "Kerbin", -0.32, -74.21),
 ];
 
+/** CommNet ground stations: the KSC dish and one of the game's extra stations. */
+const STATIONS = [
+  { id: "station:KSC", name: "Kerbal Space Center", body: "Kerbin", latitude: -0.0972 * DEG, longitude: -74.5577 * DEG, altitude: 70 },
+  { id: "station:Baikerbanur", name: "Baikerbanur", body: "Kerbin", latitude: 20.6635 * DEG, longitude: -146.421 * DEG, altitude: 430 },
+];
+
+const bodyOf = (vessel) => (vessel.location.kind === "orbit" ? vessel.location.orbit.referenceBody : vessel.location.body);
+
+/**
+ * A made-up but plausible CommNet picture: craft near Kerbin talk to a ground station, a landed craft goes through a
+ * craft orbiting its body, and craft further out relay through the first Kerbin relay.
+ */
+function commsOf(vessels) {
+  const linked = vessels.filter((vessel) => vessel.comms === "link");
+  const hub = linked.find((vessel) => vessel.vesselType === "relay" && bodyOf(vessel) === "Kerbin" && vessel.location.kind === "orbit");
+  const strength = (id) => Math.round((0.35 + ((id * 7) % 11) / 18) * 100) / 100;
+  const links = linked.map((vessel) => {
+    const body = bodyOf(vessel);
+    const overhead = vessel.location.kind === "surface" && body !== "Kerbin" ? linked.find((other) => other.location.kind === "orbit" && bodyOf(other) === body) : undefined;
+    const to = overhead ? `vessel:${overhead.id}` : body === "Kerbin" || !hub ? (vessel.id % 2 ? "station:KSC" : "station:Baikerbanur") : `vessel:${hub.id}`;
+    return { from: `vessel:${vessel.id}`, to, strength: strength(vessel.id) };
+  });
+  return { stations: STATIONS, links };
+}
+
 function fleet(vessels, activeVesselId, markers = null) {
-  return { protocolVersion: PROTOCOL_VERSION, type: "fleet", seq: 0, ut: UT, warpRate: 1, activeVesselId, bodies: bodies(), vessels, markers: markers && { items: markers } };
+  return { protocolVersion: PROTOCOL_VERSION, type: "fleet", seq: 0, ut: UT, warpRate: 1, activeVesselId, bodies: bodies(), vessels, markers: markers && { items: markers }, comms: null, scanSat: false };
 }
 
 function kerbinSmall() {
@@ -219,6 +247,9 @@ function kerbinSmall() {
       vessel({ id: 1105, name: "Kerbal X", vesselType: "ship", location: surface("prelaunch", "Kerbin", -0.0972, -74.5577, 67), crew: [crewMember("Wernher Kerman", "Pilot", 1)], crewCapacity: 1, fill: 1, mass: 132600, deltaV: { total: 4820, source: "stock", stages: [stageDv(1, 2900, 1.45, 187), stageDv(0, 1920, 0.92, 164)] } }),
       vessel({ id: 1106, name: "Ascent Stage Debris", vesselType: "debris", location: orbiting("orbiting", orbitKm("Kerbin", 80, 400, 1.2, 290, 75, 1.1)), comms: "none", mass: 3100, deltaV: null }),
       vessel({ id: 1107, name: "Mun Survey", vesselType: "probe", location: orbiting("orbiting", orbitKm("Mun", 40, 90, 85, 15, 200, 0.3)), mass: 720, deltaV: dv(380, "estimate") }),
+      vessel({ id: 1111, name: "Mun Base Prime", vesselType: "base", location: surface("landed", "Mun", 3.45, -51.2, 1795), crew: [crewMember("Bob Kerman", "Scientist", 2), crewMember("Sigrid Kerman", "Engineer", 1)], crewCapacity: 4, mass: 22800, deltaV: null }),
+      vessel({ id: 1112, name: "Mun Rover 1", vesselType: "rover", location: surface("landed", "Mun", 2.9, -52.3, 1902), crew: [crewMember("Ludo Kerman", "Pilot", 1)], crewCapacity: 2, mass: 2100, deltaV: null }),
+      vessel({ id: 1113, name: "KSC Rover", vesselType: "rover", location: surface("landed", "Kerbin", -0.32, -74.21, 74), comms: "link", mass: 1400, deltaV: null }),
     ],
     1101,
     KERBIN_SMALL_MARKERS,
@@ -354,7 +385,20 @@ export function layoutMessages(name) {
     .map(([id, parts]) => ({ protocolVersion: PROTOCOL_VERSION, type: "layout", vesselId: Number(id), revision: 1, parts, model: `/art/craft/${DESIGNS.get(parts)}.json` }));
 }
 
-export const FIXTURES = { "kerbin-small": kerbinSmall, "fleet-200": fleet200, "comms-lost": commsLost, "relay-ring": relayRing, "polar-ring": polarRing, crowded };
+/** Every fixture gets the comms links of its own vessels; kerbin-small also says SCANsat is installed, so the mock answers with coverage. */
+const withComms = (build, scanSat = false) => () => {
+  const message = build();
+  return { ...message, comms: commsOf(message.vessels), scanSat };
+};
+
+export const FIXTURES = {
+  "kerbin-small": withComms(kerbinSmall, true),
+  "fleet-200": withComms(fleet200),
+  "comms-lost": withComms(commsLost),
+  "relay-ring": withComms(relayRing),
+  "polar-ring": withComms(polarRing),
+  crowded: withComms(crowded),
+};
 
 export function renderFixtures() {
   const out = {};

@@ -22,6 +22,40 @@ namespace FLTCOM.Core.Planning
             residualDeltaV < Threshold(burnDeltaV) ? CorrectionVerdict.FlyInside : CorrectionVerdict.NeedsBriefing;
     }
 
+    public enum TrimVerdict
+    {
+        /// <summary>Nothing worth a trim is left: the burn is done.</summary>
+        Done,
+        /// <summary>The trim flies inside the approved operation.</summary>
+        Trim,
+        /// <summary>The trim is too large to fly without a new briefing; the burn is done.</summary>
+        NeedsBriefing,
+        /// <summary>The path hits the ground and no trim inside the operation lights before it does.</summary>
+        Impact,
+    }
+
+    /// <summary>What follows the last burn of a single-vessel operation, once the orbit it reached is planned again.</summary>
+    public static class TrimRule
+    {
+        /// <summary>m/s. A residual under this is flying error, not worth a burn.</summary>
+        public const double Floor = 0.5;
+
+        /// <param name="planned">The delta-v of the operation's burns, which sets how large a trim may be.</param>
+        /// <param name="trim">The orbit change planned again from where the burn left the vessel; null when that failed.</param>
+        /// <param name="impact">Where the path reached drops under the safe floor; null when it stays up.</param>
+        /// <param name="mayTrim">The operation has not flown a trim yet.</param>
+        public static TrimVerdict Judge(double planned, Briefing? trim, ImpactCourse? impact, bool mayTrim)
+        {
+            bool fits = mayTrim && trim != null && trim.CanApprove && trim.Burns.Count > 0 && trim.RequiredDeltaV >= Floor;
+            bool inside = fits && CorrectionRule.Classify(planned, trim!.RequiredDeltaV) == CorrectionVerdict.FlyInside;
+            if (impact != null)
+            {
+                return inside && trim!.Burns[0].StartUt < impact.Ut ? TrimVerdict.Trim : TrimVerdict.Impact;
+            }
+            return inside ? TrimVerdict.Trim : fits ? TrimVerdict.NeedsBriefing : TrimVerdict.Done;
+        }
+    }
+
     public sealed class ReplanResult
     {
         private ReplanResult(OrbitPlan? plan, string? reason)

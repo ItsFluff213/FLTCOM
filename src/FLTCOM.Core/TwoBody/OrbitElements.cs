@@ -110,8 +110,28 @@ namespace FLTCOM.Core.TwoBody
         /// <summary>True anomaly of the ascending node. On an equatorial orbit the node is the reference x axis.</summary>
         public double AscendingNodeTrueAnomaly => Angles.Wrap(-ArgumentOfPeriapsis);
 
+        /// <summary>
+        /// The state is on a closed orbit these elements can hold: bound, and not falling straight in or out, where the
+        /// orbit flattens to a line with e = 1 whatever the energy.
+        /// </summary>
+        public static bool Closes(double mu, StateVector state)
+        {
+            double r = state.Position.Magnitude;
+            double energy = Vector3d.Dot(state.Velocity, state.Velocity) / 2 - mu / r;
+            Vector3d h = Vector3d.Cross(state.Position, state.Velocity);
+            double latusRectum = Vector3d.Dot(h, h) / mu;
+            return energy < 0 && latusRectum > 1e-6 * r && Kepler.EccentricityVector(mu, state).Magnitude < 1 - 1e-9;
+        }
+
+        /// <summary>The elements of a state that <see cref="Closes"/>; a radial or open state has none and throws.</summary>
         public static OrbitElements FromState(double mu, StateVector state, double ut)
         {
+            if (!Closes(mu, state))
+            {
+                throw new ArgumentException("no closed orbit through this state: e = " + Kepler.EccentricityVector(mu, state).Magnitude.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                    + ", energy " + (Vector3d.Dot(state.Velocity, state.Velocity) / 2 - mu / state.Position.Magnitude).ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                    + " J/kg; propagate it with Kepler.Propagate instead", nameof(state));
+            }
             Vector3d r = state.Position;
             Vector3d v = state.Velocity;
             double rMag = r.Magnitude;

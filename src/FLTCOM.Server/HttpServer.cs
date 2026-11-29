@@ -622,7 +622,8 @@ namespace FLTCOM.Server
                 scrub => true,
                 resume => true,
                 answer => true,
-                groupEdit => true);
+                groupEdit => true,
+                surfaceRequest => true);
             long cost = _limits.InboxCostPerMessage + 2L * text.Length;
             if (forTheGame && !Inbox.TryPost(message, peer.InboxShare!, cost))
             {

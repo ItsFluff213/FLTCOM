@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Linq;
 using FLTCOM.Core.Planning;
+using FLTCOM.Core.Propulsion;
 using FLTCOM.Core.TwoBody;
 using Xunit;
 using Xunit.Abstractions;
@@ -115,6 +116,26 @@ namespace FLTCOM.Core.Tests
             TransferPlan lost = TransferPlanner.Plan(StockSystem.System, astray, "Duna", 100_000, around.Ut + 60);
             Assert.False(lost.Plan.Ok);
             Assert.Contains("no pass", lost.Plan.Error);
+        }
+
+        [Fact]
+        public void ADirectEntryIntoAnotherPlanetsAirPlansThePassWithoutACapture()
+        {
+            // The arrival at Duna is a hyperbola: no closed orbit holds its periapsis, so the plan ends on the pass.
+            Patch parking = StockSystem.KerbinOrbit(100_000, 0);
+
+            TransferPlan plan = TransferPlanner.Plan(StockSystem.System, parking, "Duna", 20_000, 60);
+
+            Assert.True(plan.Plan.Ok, plan.Plan.Error);
+            Assert.DoesNotContain(plan.Plan.Burns, b => b.Label.StartsWith("capture", StringComparison.Ordinal));
+            Assert.NotNull(plan.Arrival);
+            Assert.InRange(plan.Arrival!.Value.PeriapsisRadius - StockSystem.System["Duna"].Body.Radius, 0, 50_000);
+
+            var task = new VesselTask("7", "Probe", StockSystem.System["Kerbin"].Body, OrbitElements.FromState(StockSystem.KerbinMu, parking.State, 0),
+                new[] { new StageDeltaV(0, 4, 2, 60, 2_200, 120) }, system: StockSystem.System, trajectory: parking);
+            Briefing briefing = BriefingBuilder.Build("Red Dive", OrbitChange.TransferTo("Duna", 20_000), new[] { task }, 60);
+            Assert.Contains(briefing.Contingencies, c => c.Severity == Severity.Red && c.Text.StartsWith("direct entry", StringComparison.Ordinal));
+            Assert.True(briefing.Overridden().CanApprove, string.Join("; ", briefing.Contingencies.Select(c => c.Text)));
         }
 
         [Fact]

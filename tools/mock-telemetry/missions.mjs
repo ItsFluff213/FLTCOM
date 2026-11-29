@@ -1,4 +1,5 @@
 import { planGroupBriefing, span } from "./groups.mjs";
+import { siteCheck, survey, warnings } from "./terrain.mjs";
 
 const G0 = 9.81;
 const FLY_ASK = 120;
@@ -287,6 +288,44 @@ function land(orbit, body, ut, change) {
   ];
 }
 
+/**
+ * A rough landing on another body straight from this orbit: the transfer out, a small aim halfway, and the braking from the
+ * sphere entry, with what capturing into a low orbit first would cost beside it. A body with air is refused, as the plugin does.
+ */
+function directLand(orbit, body, ut, change, bodies) {
+  const moon = bodies.find((candidate) => candidate.name === change.body);
+  if (!moon) {
+    throw new Error(`NO BODY NAMED ${String(change.body).toUpperCase()}`);
+  }
+  const name = moon.name.toUpperCase();
+  if (change.landing?.site !== "custom") {
+    throw new Error(`THE LAUNCH PAD AND THE RUNWAY ARE ON THE HOME PLANET; PICK COORDINATES ON ${name}`);
+  }
+  if (moon.atmosphereHeight > 0) {
+    const entry = Math.sqrt((2 * moon.gravParameter) / (moon.radius + moon.atmosphereHeight));
+    throw new Error(`${name} HAS AN ATMOSPHERE: A DIRECT LANDING WOULD HIT IT AT OVER ${Math.round(entry)} M/S AND FLTCOM DOES NOT MODEL ENTRY HEATING; TRANSFER INTO ORBIT FIRST, THEN LAND`);
+  }
+  const low = 20_000;
+  const legs = transfer(orbit, body, ut, { ...change, kind: "transfer", altitude: low }, bodies);
+  const leave = legs[0];
+  const capture = Math.abs(legs.at(-1).dv);
+  const arrive = legs.at(-1).nodeUt;
+  const mu = moon.gravParameter;
+  const rc = moon.radius + low;
+  const excess = (capture + Math.sqrt(mu / rc)) ** 2 - (2 * mu) / rc;
+  const arrivalSpeed = Math.sqrt(excess + (2 * mu) / moon.radius);
+  const reserve = 60;
+  const fall = 3600;
+  const burns = [
+    { ...leave, label: "LEAVE FOR " + name },
+    { label: "LANDING AIM", nodeUt: (leave.nodeUt + arrive) / 2, dv: 8 },
+    { label: "DESCENT", nodeUt: arrive - fall, startUt: arrive - fall, dv: arrivalSpeed + reserve, duration: fall },
+  ];
+  const deltaV = burns.reduce((sum, burn) => sum + Math.abs(burn.dv), 0);
+  const captureDeltaV = Math.abs(leave.dv) + capture + Math.sqrt(mu / rc) + reserve;
+  return Object.assign(burns, { approach: { body: moon.name, arrivalSpeed, deltaV, captureDeltaV } });
+}
+
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 
 /** The stage plan and automatic actions the plugin briefs, shaped like its Core rules for a simple stack: one engine per stage, chutes under the last. */
@@ -439,14 +478,25 @@ function deploy(fleet, vessel, orbit, body, codename, request, nextId, failed) {
     error: null, porkchop: null,
     stagePlan: releases.map((release) => ({ vesselId: vessel.id, stage: 0, does: `release ${release.name}`, when: `${apsis}, pass ${release.pass}`, fires: false, severity: null, warning: null })),
     autoActions: [], deployment: { altitude, synchronousAltitude: sync, suggestedAltitude: null, method: "resonant", workingOrbit: working, payloads, releases, returnPlan, launchStage },
+    siteCheck: null,
+    approach: null,
   };
+}
+
+/** Like Briefing.Overridden: with the player's override, reds come back amber, and a plan with burns can be approved. */
+export function overrideSafety(briefing, change) {
+  if (!change.override || briefing.burns.length === 0) {
+    return briefing;
+  }
+  const contingencies = briefing.contingencies.map((note) => (note.severity === "red" ? { ...note, severity: "amber", text: `OVERRIDDEN: ${note.text}` } : note));
+  return { ...briefing, contingencies, canApprove: true };
 }
 
 export function planBriefing(fleet, request, nextId) {
   const failed = (error, codename) => ({
     type: "briefing", requestId: request.requestId, operationId: null, codename, vesselId: request.vesselId, groupId: request.groupId ?? null, change: request.change,
     description: "", burns: [], requiredDeltaV: 0, availableDeltaV: 0, margin: null, stages: [], contingencies: [], canApprove: false, error, porkchop: null, stagePlan: [], autoActions: [],
-    deployment: null,
+    deployment: null, siteCheck: null, approach: null,
   });
   const codename = request.codename || NAMES[nextId % NAMES.length];
   const vessel = fleet.vessels.find((candidate) => candidate.id === request.vesselId);
@@ -470,7 +520,7 @@ export function planBriefing(fleet, request, nextId) {
   }
   let raw;
   try {
-    raw = !orbit ? launch(vessel, body, fleet.ut, request.change) : request.change.kind === "rendezvous" || request.change.kind === "dock" ? rendezvous(fleet, vessel, orbit, body, fleet.ut, request.change) : request.change.kind === "land" ? land(orbit, body, fleet.ut, request.change) : transfer(orbit, body, fleet.ut, request.change, fleet.bodies);
+    raw = !orbit ? launch(vessel, body, fleet.ut, request.change) : request.change.kind === "rendezvous" || request.change.kind === "dock" ? rendezvous(fleet, vessel, orbit, body, fleet.ut, request.change) : request.change.kind === "land" && request.change.body && request.change.body !== body.name ? directLand(orbit, body, fleet.ut, request.change, fleet.bodies) : request.change.kind === "land" ? land(orbit, body, fleet.ut, request.change) : transfer(orbit, body, fleet.ut, request.change, fleet.bodies);
   } catch (error) {
     return failed(error.message, codename);
   }
@@ -531,20 +581,54 @@ export function planBriefing(fleet, request, nextId) {
   if (burns.some((burn) => burn.duration > 300)) {
     contingencies.push({ severity: "amber", vesselId: vessel.id, text: "LONG BURN, OVER 5 MINUTES" });
   }
+  const landing = request.change.kind === "land" ? request.change.landing : null;
+  const ground = raw.approach ? fleet.bodies.find((candidate) => candidate.name === raw.approach.body) : body;
+  // Like the plugin, the surface analyser reads the ground round a custom target; unless the exact spot was asked, the plan lands on its pick.
+  const read = landing?.site === "custom" ? survey(ground, landing.latitude, landing.longitude) : null;
+  const aimed = Boolean(read && read.flatSpot && landing.exact !== true);
+  if (aimed) {
+    change = { ...change, landing: { site: "custom", latitude: read.flatSpot.latitude, longitude: read.flatSpot.longitude, exact: false } };
+  }
+  if (read) {
+    contingencies.push(...warnings(read, vessel.id, aimed));
+  }
+  const site = read && siteCheck(read, aimed);
   return {
     type: "briefing", requestId: request.requestId, operationId: `op-${nextId}`, codename, vesselId: vessel.id, groupId: request.groupId ?? null, change,
-    description: `${request.change.kind === "land" ? describeLanding(request.change.landing) : request.change.kind} · ${burns.length} burn${burns.length === 1 ? "" : "s"}`, burns, requiredDeltaV: required, availableDeltaV: available,
+    description: `${request.change.kind === "land" ? describeLanding(request.change.landing) + (raw.approach ? ` on ${raw.approach.body}, straight from orbit around another body` : "") : request.change.kind} · ${burns.length} burn${burns.length === 1 ? "" : "s"}`, burns, requiredDeltaV: required, availableDeltaV: available,
     margin, stages: lines, contingencies, canApprove: !contingencies.some((note) => note.severity === "red"), error: null, porkchop: raw.porkchop ?? null,
     ...autoBrief(vessel, request.change, lines),
     deployment: null,
+    siteCheck: site,
+    approach: raw.approach ?? null,
   };
 }
 
-/** A made-up descent from 15 km over the ground, `f` from 0 at the handover to 1 on the ground. */
-export function descentAt(f) {
+/** The spot a briefed landing's final descent puts the vessel down on: the planned target, or the least steep ground when nothing level was found. */
+export function touchdownOf(briefing) {
+  const check = briefing.siteCheck;
+  if (!check || !briefing.change.landing) {
+    return null;
+  }
+  const spot = check.aimedAtFlatSpot ? check.flatSpot : null;
+  const steep = !spot && check.slope > check.limit;
+  return {
+    choice: steep && check.flatSpot === null ? "least" : "target", latitude: briefing.change.landing.latitude, longitude: briefing.change.landing.longitude,
+    slope: spot ? spot.slope : check.slope, limit: check.limit, fromTarget: 0, reach: 1500, room: spot ? Math.min(150, spot.room) : steep ? 0 : Math.min(150, check.room),
+  };
+}
+
+/**
+ * A made-up descent from 15 km over the ground, `f` from 0 at the handover to 1 on the ground. A ridge stands under the
+ * braking for a while, so the high-ground floor shows; the final descent names its touchdown spot.
+ */
+export function descentAt(f, touchdown = null) {
   const left = Math.max(0, 1 - f);
   const phase = f >= 1 ? "landed" : f < 0.1 ? "correct" : f < 0.55 ? "coast" : f < 0.92 ? "brake" : "final";
-  return { phase, altitude: Math.round(14_700 * left ** 1.5), verticalSpeed: f >= 1 ? 0 : -Math.round(5 + 120 * Math.sin(Math.PI * Math.min(1, f))), miss: f < 0.05 ? null : Math.round(3 + 400 * left ** 2) };
+  return {
+    phase, altitude: Math.round(14_700 * left ** 1.5), verticalSpeed: f >= 1 ? 0 : -Math.round(5 + 120 * Math.sin(Math.PI * Math.min(1, f))), miss: f < 0.05 ? null : Math.round(3 + 400 * left ** 2),
+    terrainFloor: phase === "brake" && f < 0.75 ? 2_400 : null, stopping: false, touchdown: phase === "final" || phase === "landed" ? touchdown : null,
+  };
 }
 
 const LIVE = ["approved", "uploaded", "waiting", "executing", "hold"];
@@ -600,12 +684,13 @@ export function createMissions({ onFlown } = {}) {
 
   return {
     brief(fleet, request) {
-      const briefing = planBriefing(fleet, request, nextId);
+      let briefing = planBriefing(fleet, request, nextId);
       const holder = operations.find((operation) => LIVE.includes(operation.state) && clashes(operation.change, request.change));
       if (holder && !briefing.error) {
         briefing.contingencies.push({ severity: "red", vesselId: request.change.targetVesselId, text: `${request.change.targetPortId === null ? "TARGET" : "THAT PORT"} IS RESERVED BY OPERATION ${holder.codename}` });
         briefing.canApprove = false;
       }
+      briefing = overrideSafety(briefing, request.change);
       if (briefing.operationId) {
         briefings.set(briefing.operationId, briefing);
         nextId += 1;
@@ -616,7 +701,8 @@ export function createMissions({ onFlown } = {}) {
       if (!group) {
         return { ...planBriefing(fleet, { ...request, vesselId: -1 }, nextId), groupId: request.groupId, error: "NO SUCH GROUP" };
       }
-      const plan = planGroupBriefing(fleet, request, group, nextId);
+      const planned = planGroupBriefing(fleet, request, group, nextId);
+      const plan = { ...planned, briefing: overrideSafety(planned.briefing, request.change) };
       if (plan.briefing.operationId) {
         briefings.set(plan.briefing.operationId, plan.briefing);
         groupPlans.set(plan.briefing.operationId, plan);
@@ -789,7 +875,7 @@ export function createMissions({ onFlown } = {}) {
         } else if (operation.state === "executing") {
           operation.deltaVDone = Math.min(burn.deltaV, operation.deltaVDone + (burn.deltaV / burn.duration) * dt);
           if (burn.label.toLowerCase() === "descent") {
-            operation.descent = descentAt((ut - burn.startUt) / Math.max(1, burn.duration));
+            operation.descent = descentAt((ut - burn.startUt) / Math.max(1, burn.duration), touchdownOf(briefings.get(operation.id) ?? {}));
           }
           changed = true;
           if (ut >= burn.startUt + burn.duration) {

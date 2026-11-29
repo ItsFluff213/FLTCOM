@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using FLTCOM.Core.AutoSystems;
 using FLTCOM.Core.Planning;
@@ -23,6 +25,10 @@ namespace FLTCOM.Guidance
         private readonly SystemsPilot? _systems;
         private readonly double _deadline;
         private float _throttle;
+        private readonly AscentRecorder _recorder = new AscentRecorder();
+        private readonly string _logName;
+        private StreamWriter? _csv;
+        private bool _closed;
 
         public AscentGuidance(Vessel vessel, LaunchTarget target, bool autoSystems)
         {
@@ -38,6 +44,8 @@ namespace FLTCOM.Guidance
             _stager = new AutoStager(vessel);
             _systems = autoSystems ? new SystemsPilot(vessel, AutoPhase.Ascent, fairings: true) : null;
             _deadline = now + TimeLimit;
+            _csv = PluginFiles.OpenFlightLog("ascents", vessel.vesselName, out _logName);
+            WriteLogHead();
             CoreVector east = Enu.At(InertialFrame.Position(vessel)).ToLocal(InertialFrame.Velocity(vessel));
             PluginFiles.Log("ascent " + vessel.vesselName + ": inc " + (plane.Inclination * UtilMath.Rad2Deg).ToString("0.00") + " LAN " + (plane.Lan * UtilMath.Rad2Deg).ToString("0.00") + "; pad velocity east " + east.X.ToString("0.0") + " m/s (positive for a prograde spin)");
             _vessel.OnFlyByWire += Drive;
@@ -67,22 +75,25 @@ namespace FLTCOM.Guidance
                 return Finish(GuidanceStatus.Done, "ascent done above " + (_vessel.altitude / 1000).ToString("0.0") + " km, apoapsis " + (_vessel.orbit.ApA / 1000).ToString("0.0") + " km after " + _stager.Stagings + " stagings");
             }
             _throttle = (float)command.Throttle;
-            Steering.Hold(_vessel, InertialFrame.ToWorld(Enu.At(state.Position).FromLocal(command.Direction)));
+            Vector3d wanted = InertialFrame.ToWorld(Enu.At(state.Position).FromLocal(command.Direction));
+            Steering.Hold(_vessel, wanted);
             if (_throttle > 0 && _stager.Tick())
             {
                 return Finish(GuidanceStatus.Failed, "no thrust left and nothing to stage, apoapsis " + (_vessel.orbit.ApA / 1000).ToString("0.0") + " km");
             }
             double mass = _vessel.totalMass;
+            double thrust = _vessel.parts.SelectMany(p => p.FindModulesImplementing<ModuleEngines>()).Sum(e => (double)e.finalThrust);
             if (mass > 0)
             {
-                double thrust = _vessel.parts.SelectMany(p => p.FindModulesImplementing<ModuleEngines>()).Sum(e => (double)e.finalThrust);
                 DeltaVDone += thrust / mass * TimeWarp.fixedDeltaTime;
             }
+            Record(now, command, wanted, thrust, mass);
             return GuidanceStatus.Running;
         }
 
         public void Stop()
         {
+            CloseLog();
             _throttle = 0;
             _vessel.OnFlyByWire -= Drive;
             FlightInputHandler.state.mainThrottle = 0;
@@ -94,6 +105,81 @@ namespace FLTCOM.Guidance
             Note = note;
             Stop();
             return status;
+        }
+
+        private void WriteLogHead()
+        {
+            double mass = _vessel.totalMass;
+            double maxThrust = _vessel.parts.SelectMany(p => p.FindModulesImplementing<ModuleEngines>()).Sum(e => (double)e.maxThrust);
+            double gravity = _vessel.mainBody.GeeASL * 9.80665;
+            double twr = mass > 0 && gravity > 0 ? maxThrust / (mass * gravity) : 0;
+            Write("# vessel: " + _vessel.vesselName);
+            Write("# parts: " + _vessel.parts.Count + ", launch mass t: " + mass.ToString("0.00", CultureInfo.InvariantCulture) + ", launch TWR: " + twr.ToString("0.00", CultureInfo.InvariantCulture) + ", body: " + _vessel.mainBody.bodyName);
+            Write(AscentRecorder.Header);
+        }
+
+        private void Record(double now, AscentCommand command, Vector3d wanted, double thrust, double mass)
+        {
+            Vector3 nose = _vessel.ReferenceTransform.up;
+            Vector3d surface = _vessel.srf_velocity;
+            double speed = surface.magnitude;
+            double gravity = _vessel.graviticAcceleration.magnitude;
+            var sample = new AscentSample(
+                now,
+                command.Phase,
+                _vessel.altitude,
+                speed,
+                _vessel.verticalSpeed,
+                _vessel.mach,
+                _vessel.dynamicPressurekPa * 1000,
+                speed < 1 ? 0 : Vector3d.Angle(nose, surface),
+                speed < 1 ? 0 : Vector3d.Angle(wanted, surface),
+                Vector3d.Angle(nose, wanted),
+                90 - Vector3d.Angle(nose, _vessel.upAxis),
+                command.Throttle,
+                mass > 0 && gravity > 0 ? thrust / (mass * gravity) : 0,
+                mass,
+                _vessel.currentStage,
+                Math.Max(Math.Abs(_vessel.ctrlState.pitch), Math.Abs(_vessel.ctrlState.yaw)),
+                _vessel.angularVelocity.magnitude * UtilMath.Rad2Deg);
+            if (_recorder.Add(sample))
+            {
+                Write(_recorder.Row(sample));
+            }
+        }
+
+        private void Write(string line)
+        {
+            if (_csv == null)
+            {
+                return;
+            }
+            try
+            {
+                _csv.WriteLine(line);
+            }
+            catch (IOException)
+            {
+                _csv = null;
+            }
+        }
+
+        private void CloseLog()
+        {
+            if (_closed)
+            {
+                return;
+            }
+            _closed = true;
+            PluginFiles.Log(_recorder.Summary(_vessel.vesselName) + (_csv != null ? " [" + _logName + "]" : " [csv not written]"));
+            try
+            {
+                _csv?.Dispose();
+            }
+            catch (IOException)
+            {
+            }
+            _csv = null;
         }
 
         private void Drive(FlightCtrlState state)

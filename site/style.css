@@ -55,6 +55,8 @@ code { color: #dededb; }
 .site-header { display: flex; justify-content: space-between; align-items: center; gap: 2rem; min-height: 100px; border-bottom: 1px solid var(--line); }
 .wordmark { text-decoration: none; font: 600 1.8rem/1 var(--heading); letter-spacing: .13em; }
 .wordmark span { color: var(--subtle); padding-left: .25rem; }
+.wordmark { display: inline-flex; align-items: center; gap: .7rem; }
+.wordmark .mark { width: 2.25rem; height: 2.25rem; }
 nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.75rem; }
 nav a { font-size: .85rem; text-decoration: none; color: var(--muted); padding-block: .6rem; }
 nav a:hover { text-decoration: underline; }

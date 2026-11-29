@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using FLTCOM.Compat;
 using FLTCOM.Execution;
 using FLTCOM.Core.Protocol;
@@ -25,6 +26,7 @@ namespace FLTCOM
 
         private readonly ToolbarButton _toolbar = new ToolbarButton();
         private readonly FleetReader _reader = new FleetReader();
+        private SurfaceDesk? _surface;
         private readonly List<double> _snapshotMs = new List<double>(TimingWindow);
         private HttpServer? _server;
         private string? _announcedSave;
@@ -32,13 +34,19 @@ namespace FLTCOM
         private string? _lastError;
         private string? _lastWaypointError;
 
+        private static bool IsEngineAssembly(string name) =>
+            name.StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) || name.StartsWith("UnityEngine", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("System", StringComparison.OrdinalIgnoreCase) || name.StartsWith("mscorlib", StringComparison.OrdinalIgnoreCase);
+
         private static string ServerName => "FLTCOM " + typeof(Host).Assembly.GetName().Version.ToString(3);
 
         public void Awake()
         {
             DontDestroyOnLoad(gameObject);
             PluginFiles.StartLog();
+            PluginFiles.Log("mods: " + string.Join(", ", AssemblyLoader.loadedAssemblies.Select(a => a.name).Where(n => !IsEngineAssembly(n))));
             _toolbar.Attach();
+            _surface = new SurfaceDesk();
 
             ByeReason? denial = ModDetector.Denial();
             if (denial != null)
@@ -78,7 +86,14 @@ namespace FLTCOM
             }
             while (_server.Inbox.TryTake(out ClientMessage message))
             {
-                if (SaveLoaded && HighLogic.LoadedScene != GameScenes.EDITOR)
+                if (message is SurfaceRequest surface)
+                {
+                    if (SaveLoaded)
+                    {
+                        HandleSurface(surface, _server);
+                    }
+                }
+                else if (SaveLoaded && HighLogic.LoadedScene != GameScenes.EDITOR)
                 {
                     MissionDesk.Handle(message);
                 }
@@ -96,6 +111,7 @@ namespace FLTCOM
                 return;
             }
             MakeArt(_server);
+            SampleTerrain(_server);
             if (Time.realtimeSinceStartup < _nextSnapshot)
             {
                 return;
@@ -133,7 +149,7 @@ namespace FLTCOM
             var watch = Stopwatch.StartNew();
             try
             {
-                (Core.Protocol.Fleet fleet, List<CraftLayout> changed, List<uint> gone) = _reader.Read();
+                (Core.Protocol.Fleet fleet, List<CraftLayout> changed, List<uint> gone) = _reader.Read(_surface?.ScanSat ?? false);
                 server.Publish(fleet);
                 foreach (CraftLayout layout in changed)
                 {
@@ -169,6 +185,32 @@ namespace FLTCOM
             catch (Exception e)
             {
                 PluginFiles.Log("art failed: " + e);
+            }
+        }
+
+        private void HandleSurface(SurfaceRequest request, HttpServer server)
+        {
+            try
+            {
+                _surface?.Handle(request, server);
+            }
+            catch (Exception e)
+            {
+                PluginFiles.Log("surface request failed: " + e);
+            }
+        }
+
+        /// <summary>A few milliseconds of terrain sampling a frame for the display's surface map.</summary>
+        private void SampleTerrain(HttpServer server)
+        {
+            try
+            {
+                _surface?.Update(server);
+            }
+            catch (Exception e)
+            {
+                PluginFiles.Log("terrain sampling failed: " + e);
+                _surface = new SurfaceDesk();
             }
         }
 

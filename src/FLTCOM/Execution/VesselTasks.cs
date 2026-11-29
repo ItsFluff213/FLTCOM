@@ -21,7 +21,7 @@ namespace FLTCOM.Execution
             double now = Planetarium.GetUniversalTime();
             return new VesselTask(Id(vessel), vessel.vesselName, Body(vessel.mainBody), vessel.orbit.eccentricity < 1 ? Orbit(vessel.orbit) : null, Stages(vessel), new List<int?> { pinnedStage },
                 vessel.LandedOrSplashed ? Guidance.InertialFrame.Site(vessel, now) : null, System(), vessel.LandedOrSplashed ? (Patch?)null : Trajectory(vessel.orbit, now),
-                change?.Landing is Core.Landing.LandingTarget target ? LandingReader.Context(vessel, target) : null,
+                change?.Landing is Core.Landing.LandingTarget target ? LandingReader.Context(vessel, target, change.Destination == null ? null : FlightGlobals.GetBodyByName(change.Destination)) : null,
                 change?.Kind == OrbitChangeKind.DeployConstellation ? CarrierReader.Parts(vessel) : null);
         }
 
@@ -60,6 +60,24 @@ namespace FLTCOM.Execution
             {
                 PluginFiles.Log("fuel flow simulation failed on " + vessel.vesselName + ", using the simple estimate: " + e.Message);
                 return DeltaVEstimator.Estimate(Parts(vessel));
+            }
+        }
+
+        /// <summary>
+        /// Every stretch of constant thrust the vessel will burn, in firing order, from the engines that fire with their
+        /// thrust limiters and the fuel each can draw, at <paramref name="atmospheres"/> of air pressure. What a braking
+        /// plans on; empty when the simulation fails, so the braking falls back to the thrust it has now.
+        /// </summary>
+        public static IReadOnlyList<StageDeltaV> Segments(global::Vessel vessel, double atmospheres)
+        {
+            try
+            {
+                return FlowSimulator.Segments(FlowReader.Read(vessel, atmospheres));
+            }
+            catch (System.Exception e)
+            {
+                PluginFiles.Log("fuel flow simulation failed on " + vessel.vesselName + ", braking on the thrust it has now: " + e.Message);
+                return new StageDeltaV[0];
             }
         }
 

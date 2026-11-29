@@ -8,17 +8,23 @@ using FLTCOM.Core.TwoBody;
 namespace FLTCOM.Execution
 {
     /// <summary>
-    /// Keeps one stock custom waypoint on the target of each approved landing, so the player sees it on the map and
-    /// can steer by it on the navball, and takes it away when the landing ends. The marks FLTCOM placed are saved with
-    /// the game; a waypoint is only ever removed when it matches one of them, so the player's own are never touched.
+    /// Keeps stock custom waypoints on each approved landing until it ends: one on the target, so the player sees it on
+    /// the map and can steer by it on the navball, and one on the predicted touchdown, which follows the prediction as
+    /// the descent refines it. The marks FLTCOM placed are saved with the game; a waypoint is only ever moved or removed
+    /// when it matches one of them, so the player's own are never touched.
     /// </summary>
     internal static class LandingWaypoints
     {
         private const string NodeName = "LANDING_WAYPOINT";
         private const double SameDegrees = 1e-6;
 
+        /// <summary>Stock contract icons, from GameData/Squad/Contracts/Icons: a flag for the target, a pin for the touchdown.</summary>
+        private const string TargetIcon = "custom";
+        private const string TouchdownIcon = "marker";
+
         private static readonly List<LandingMark> Placed = new List<LandingMark>();
 
+        /// <summary>Called with every snapshot, twice a second; the guidance re-predicts about once a second.</summary>
         public static void Sync()
         {
             if (!(HighLogic.LoadedSceneIsFlight || HighLogic.LoadedScene == GameScenes.TRACKSTATION || HighLogic.LoadedScene == GameScenes.SPACECENTER)
@@ -26,8 +32,8 @@ namespace FLTCOM.Execution
             {
                 return;
             }
-            List<LandingMark> wanted = LandingWaypointPlan.Wanted(MissionDesk.Runner.Operations, FlightGlobals.GetHomeBodyName(), BodyOf);
-            var (add, remove) = LandingWaypointPlan.Diff(wanted, Placed);
+            List<LandingMark> wanted = LandingWaypointPlan.Wanted(MissionDesk.Runner.Operations, FlightGlobals.GetHomeBodyName(), BodyOf, LandingReader.Touchdown);
+            var (add, remove, move) = LandingWaypointPlan.Diff(wanted, Placed);
             foreach (LandingMark mark in remove)
             {
                 Waypoint? waypoint = Find(mark);
@@ -38,6 +44,20 @@ namespace FLTCOM.Execution
                     PluginFiles.Log("landing waypoint removed: " + mark.Name);
                 }
                 Placed.Remove(mark);
+            }
+            foreach (LandingMarkMove step in move)
+            {
+                Waypoint? waypoint = Find(step.From);
+                if (waypoint != null)
+                {
+                    Move(waypoint, step.To);
+                }
+                else
+                {
+                    Place(step.To);
+                }
+                Placed.Remove(step.From);
+                Placed.Add(step.To);
             }
             foreach (LandingMark mark in add)
             {
@@ -59,6 +79,7 @@ namespace FLTCOM.Execution
                 node.AddValue("body", mark.Body);
                 node.AddValue("latitude", mark.Latitude.ToString("R", CultureInfo.InvariantCulture));
                 node.AddValue("longitude", mark.Longitude.ToString("R", CultureInfo.InvariantCulture));
+                node.AddValue("kind", mark.Kind.ToString());
             }
         }
 
@@ -74,7 +95,8 @@ namespace FLTCOM.Execution
                     && double.TryParse(node.GetValue("latitude"), NumberStyles.Float, CultureInfo.InvariantCulture, out double latitude)
                     && double.TryParse(node.GetValue("longitude"), NumberStyles.Float, CultureInfo.InvariantCulture, out double longitude))
                 {
-                    Placed.Add(new LandingMark(operation, name, body, latitude, longitude));
+                    LandingMarkKind kind = Enum.TryParse(node.GetValue("kind"), out LandingMarkKind parsed) ? parsed : LandingMarkKind.Target;
+                    Placed.Add(new LandingMark(operation, name, body, latitude, longitude, kind));
                 }
             }
         }
@@ -83,6 +105,8 @@ namespace FLTCOM.Execution
 
         private static void Place(LandingMark mark)
         {
+            bool touchdown = mark.Kind == LandingMarkKind.Touchdown;
+            int seed = StringComparer.Ordinal.GetHashCode(mark.OperationId);
             var waypoint = new Waypoint
             {
                 name = mark.Name,
@@ -90,8 +114,9 @@ namespace FLTCOM.Execution
                 latitude = Angles.ToDegrees(mark.Latitude),
                 longitude = Angles.ToDegrees(mark.Longitude),
                 altitude = 0,
-                id = "custom",
-                seed = StringComparer.Ordinal.GetHashCode(mark.OperationId),
+                id = touchdown ? TouchdownIcon : TargetIcon,
+                // The seed picks the icon's colour; flipping its bits gives the touchdown a different one from its target.
+                seed = touchdown ? ~seed : seed,
                 isOnSurface = true,
                 isNavigatable = true,
                 isCustom = true,
@@ -99,10 +124,22 @@ namespace FLTCOM.Execution
             ScenarioCustomWaypoints.AddWaypoint(waypoint);
             PluginFiles.Log("landing waypoint placed: " + mark.Name);
             NavWaypoint? nav = NavWaypoint.fetch;
-            if (HighLogic.LoadedSceneIsFlight && nav != null && !nav.IsActive)
+            if (!touchdown && HighLogic.LoadedSceneIsFlight && nav != null && !nav.IsActive)
             {
                 nav.Setup(waypoint);
                 nav.Activate();
+            }
+        }
+
+        /// <summary>Moves a placed waypoint in place; the game recomputes its position from latitude and longitude each frame.</summary>
+        private static void Move(Waypoint waypoint, LandingMark to)
+        {
+            waypoint.latitude = Angles.ToDegrees(to.Latitude);
+            waypoint.longitude = Angles.ToDegrees(to.Longitude);
+            NavWaypoint? nav = NavWaypoint.fetch;
+            if (nav != null && nav.IsActive && nav.IsUsing(waypoint))
+            {
+                nav.Setup(waypoint);
             }
         }
 

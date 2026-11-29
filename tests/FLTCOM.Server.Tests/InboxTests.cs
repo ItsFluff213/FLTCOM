@@ -5,7 +5,7 @@ namespace FLTCOM.Server.Tests
 {
     public class InboxTests
     {
-        private static uint Nonce(ClientMessage message) => message.Match(hello => 0u, ping => ping.Nonce, brief => 0u, approve => 0u, scrub => 0u, resume => 0u, answer => 0u, groupEdit => 0u);
+        private static uint Nonce(ClientMessage message) => message.Match(hello => 0u, ping => ping.Nonce, brief => 0u, approve => 0u, scrub => 0u, resume => 0u, answer => 0u, groupEdit => 0u, surfaceRequest => 0u);
 
         [Fact]
         public void MessagesComeOutInTheOrderTheyWentIn()

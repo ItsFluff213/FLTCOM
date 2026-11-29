@@ -16,10 +16,12 @@
     operating?: ReadonlySet<number>;
     models?: ReadonlyMap<number, string | null>;
     clean: boolean;
+    /** Draw CommNet links. */
+    comms?: boolean;
     onselect: (vesselId: number) => void;
   }
 
-  let { fleet, center, selectedId, burns = [], landings = [], members = new Set(), operating = new Set(), models = new Map(), clean, onselect }: Props = $props();
+  let { fleet, center, selectedId, burns = [], landings = [], members = new Set(), operating = new Set(), models = new Map(), clean, comms = false, onselect }: Props = $props();
 
   let box: HTMLDivElement;
   let canvas: HTMLCanvasElement;
@@ -29,7 +31,7 @@
   let hovered = $state<string | null>(null);
   let map: MapRenderer | null = null;
 
-  const scene = $derived(buildScene({ fleet, center, selectedId, burns, landings, members, operating, models }));
+  const scene = $derived(buildScene({ fleet, center, selectedId, burns, landings, members, operating, models, comms }));
 
   /** Labels follow the 3D map; a frame where nothing moved half a pixel leaves them alone. */
   function moved(next: readonly Anchor[]): boolean {

@@ -81,6 +81,11 @@ jobs:
       - run: npm --prefix display ci --no-audit --no-fund
       - run: npm --prefix display run build
       - run: node tools/copy-fonts.mjs dist/GameData/FLTCOM
+      - name: Add the toolbar icon and licence
+        run: |
+          mkdir -p dist/GameData/FLTCOM/Icons
+          cp assets/logo/toolbar.png dist/GameData/FLTCOM/Icons/toolbar.png
+          cp LICENSE dist/GameData/FLTCOM/LICENSE
       - name: Check the assembled package
         run: node tools/check-package.mjs dist/GameData/FLTCOM
 

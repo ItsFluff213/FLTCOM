@@ -7,11 +7,12 @@ namespace FLTCOM.Core.Planning
     /// <summary>The burns of a transfer and what the planner noticed on the way.</summary>
     public sealed class TransferPlan
     {
-        public TransferPlan(OrbitPlan plan, IReadOnlyList<string> notes, PorkchopGrid? porkchop = null)
+        public TransferPlan(OrbitPlan plan, IReadOnlyList<string> notes, PorkchopGrid? porkchop = null, Encounter? arrival = null)
         {
             Plan = plan;
             Notes = notes;
             Porkchop = porkchop;
+            Arrival = arrival;
         }
 
         public OrbitPlan Plan { get; }
@@ -21,13 +22,17 @@ namespace FLTCOM.Core.Planning
         /// <summary>The window search between two planets; null for a moon.</summary>
         public PorkchopGrid? Porkchop { get; }
 
+        /// <summary>The pass through the destination's sphere of influence after the burns before any capture; null on failure.</summary>
+        public Encounter? Arrival { get; }
+
         public static TransferPlan Failure(string error) => new TransferPlan(OrbitPlan.Failure(error), Array.Empty<string>());
     }
 
     /// <summary>
     /// Plans a flight to a circular orbit around another body from wherever the vessel is: in a parking orbit (ejection,
     /// mid-course correction if the aim is off, capture), already on the way (correction, capture) or inside the target's
-    /// sphere of influence (capture). Re-planning after each burn is the same call from the new state.
+    /// sphere of influence (capture). A direct entry into the destination's air skips the capture. Re-planning after each burn is
+    /// the same call from the new state.
     /// </summary>
     public static class TransferPlanner
     {
@@ -36,7 +41,7 @@ namespace FLTCOM.Core.Planning
         /// <summary>No correction is planned closer than this to the periapsis it aims.</summary>
         private const double CorrectionLead = 600;
 
-        public static TransferPlan Plan(SolarSystem system, Patch vessel, string target, double altitude, double earliestUt, double? inclination = null)
+        public static TransferPlan Plan(SolarSystem system, Patch vessel, string target, double altitude, double earliestUt, double? inclination = null, bool capture = true)
         {
             if (!system.Contains(target))
             {
@@ -46,7 +51,8 @@ namespace FLTCOM.Core.Planning
             CentralBody body = goal.Body;
             double floor = body.SafeFloor;
             double rp = body.Radius + altitude;
-            if (altitude <= floor)
+            bool direct = DirectEntry(body, altitude);
+            if (altitude <= floor && !direct)
             {
                 return TransferPlan.Failure("the orbit must be above " + Briefing.F(floor / 1000, "0.#") + " km to stay up at " + target);
             }
@@ -73,6 +79,10 @@ namespace FLTCOM.Core.Planning
                 if (goal.Parent == start.Body)
                 {
                     error = Eject(system, start, goal, rp, burns, out encounter);
+                }
+                else if (goal.Name == home && goal.Parent != null)
+                {
+                    error = EjectToParent(system, start, goal, rp, burns, out encounter);
                 }
                 else if (home != null && goal.Parent == home && system[home].Parent == null)
                 {
@@ -114,9 +124,22 @@ namespace FLTCOM.Core.Planning
                     }
                 }
             }
-            if (arrival.PeriapsisRadius <= body.Radius + floor)
+            if (arrival.PeriapsisRadius <= body.Radius + (direct ? 0 : floor))
             {
                 return TransferPlan.Failure("the pass hits " + target + "; a correction is needed earlier");
+            }
+            if (!capture)
+            {
+                return new TransferPlan(OrbitPlan.Passing(burns), notes, porkchop, arrival);
+            }
+            if (direct)
+            {
+                // From another planet the pass is a hyperbola: no closed orbit holds it, so the plan ends on the pass.
+                StateVector pe = arrival.Periapsis.State;
+                OrbitPlan entry = OrbitElements.Closes(body.GravParameter, pe)
+                    ? OrbitPlan.Success(burns, OrbitElements.FromState(body.GravParameter, pe, arrival.Periapsis.Ut))
+                    : OrbitPlan.Passing(burns);
+                return new TransferPlan(entry, notes, porkchop, arrival);
             }
             OrbitElements captured = Capture(body, arrival, burns);
             if (Math.Abs(captured.SemiMajorAxis - rp) > Tolerance(altitude))
@@ -132,8 +155,14 @@ namespace FLTCOM.Core.Planning
                 }
                 captured = trim.Final!;
             }
-            return new TransferPlan(OrbitPlan.Success(burns, captured), notes, porkchop);
+            return new TransferPlan(OrbitPlan.Success(burns, captured), notes, porkchop, arrival);
         }
+
+        /// <summary>
+        /// A transfer whose periapsis lies inside the destination's air: no capture burn, the atmosphere does the braking.
+        /// Its briefing is red until the player overrides it.
+        /// </summary>
+        public static bool DirectEntry(CentralBody body, double altitude) => altitude > 0 && altitude < body.AtmosphereHeight;
 
         /// <summary>The Hohmann lead angle: how far ahead of the vessel the moon is at departure, in radians.</summary>
         public static double PhaseAngle(double mu, double r1, double r2)
@@ -301,6 +330,75 @@ namespace FLTCOM.Core.Planning
                 return null;
             }
             return "no path to " + moon.Name + " found from this orbit";
+        }
+
+        /// <summary>
+        /// An escape from a moon back down to the body it orbits. The vessel leaves the moon's sphere of influence against the moon's
+        /// motion, so it falls inward with the moon's orbit as its apoapsis. The escape speed is tuned until the pass goes round at <paramref name="rp"/>.
+        /// </summary>
+        private static string? EjectToParent(SolarSystem system, Patch start, SystemBody parent, double rp, List<ImpulsiveBurn> burns, out Encounter? encounter)
+        {
+            encounter = null;
+            SystemBody moon = system[start.Body];
+            double mu = moon.Body.GravParameter;
+            if (Kepler.SemiMajorAxis(mu, start.State) <= 0 || Kepler.EccentricityVector(mu, start.State).Magnitude >= 1)
+            {
+                return "the vessel must be in orbit around " + moon.Name + " to leave for " + parent.Name;
+            }
+            OrbitElements parking = OrbitElements.FromState(mu, start.State, start.Ut);
+            if (parking.ApoapsisRadius >= 0.5 * moon.Body.SphereOfInfluence)
+            {
+                return "the parking orbit reaches too far from " + moon.Name + "; lower it first";
+            }
+            OrbitElements path = moon.Orbit!;
+
+            // The excess velocity that makes the exit point the apoapsis of an ellipse down to rp, along the moon's motion at exit.
+            Vector3d Excess(double exitUt, double speed) => path.StateAt(exitUt).Velocity.Normalized * -speed;
+            StateVector now = path.StateAt(start.Ut);
+            double r = now.Position.Magnitude;
+            double speed = now.Velocity.Magnitude - Math.Sqrt(path.Mu * (2 / r - 2 / (r + rp)));
+
+            double near = start.Ut;
+            double exit = start.Ut;
+            double? lastSpeed = null;
+            double lastMiss = 0;
+            ImpulsiveBurn? eject = null;
+            for (int pass = 0; pass < 12; pass++)
+            {
+                (double Ut, Vector3d DeltaV)? departure = Departure(parking, mu, Excess(exit, speed), near, start.Ut);
+                if (departure == null)
+                {
+                    return "no escape toward " + parent.Name + " leaves from this orbit's plane";
+                }
+                double ut = departure.Value.Ut;
+                StateVector at = parking.StateAt(ut);
+                Vector3d dv = departure.Value.DeltaV;
+                var gone = new StateVector(at.Position, at.Velocity + dv);
+                Encounter? found = PatchedConics.Find(system, new Patch(moon.Name, gone, ut), parent.Name, ut + path.Period);
+                if (found == null)
+                {
+                    return "the escape does not leave " + moon.Name + "'s sphere of influence";
+                }
+                encounter = found;
+                eject = new ImpulsiveBurn("leave for " + parent.Name, ut, Vector3d.Dot(dv, at.Prograde), Vector3d.Dot(dv, at.Normal), Vector3d.Dot(dv, at.RadialOut),
+                    OrbitElements.FromState(path.Mu, found.Value.Entry.State, found.Value.Entry.Ut), parent.Name);
+                double miss = found.Value.PeriapsisRadius - rp;
+                if (Math.Abs(miss) < 500)
+                {
+                    break;
+                }
+                // A faster escape against the moon's motion drops the periapsis: secant steps on the speed, a 1 % nudge to start.
+                double next = lastSpeed is double before && miss != lastMiss
+                    ? speed - miss * (speed - before) / (miss - lastMiss)
+                    : speed * (1 + 0.01 * Math.Sign(miss));
+                lastSpeed = speed;
+                lastMiss = miss;
+                speed = Math.Max(1, next);
+                near = ut;
+                exit = found.Value.Entry.Ut;
+            }
+            burns.Add(eject!);
+            return null;
         }
 
         /// <summary>The vessel after flying <paramref name="burns"/> in order from <paramref name="start"/>.</summary>

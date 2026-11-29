@@ -95,12 +95,13 @@ namespace FLTCOM.Core.Planning
 
         /// <summary>
         /// Why <paramref name="burn"/>, flown from where the vessel really is, no longer does what it was planned to do, or null
-        /// when it still fits: it would end on an impact course before <paramref name="nextUt"/>, or away from its planned orbit.
+        /// when it still fits: it would end on an impact course before <paramref name="nextUt"/> (unless <paramref name="impactAllowed"/>, an
+        /// overridden operation), or away from its planned orbit.
         /// </summary>
-        public static string? Stale(SolarSystem system, Patch now, PlannedBurn burn, double nextUt)
+        public static string? Stale(SolarSystem system, Patch now, PlannedBurn burn, double nextUt, bool impactAllowed = false)
         {
             Patch after = TransferPlanner.AfterBurn(system, now, new ImpulsiveBurn(burn.Label, burn.NodeUt, burn.Prograde, burn.Normal, burn.Radial));
-            if (Impact(system, after) is ImpactCourse impact && impact.Ut < nextUt)
+            if (!impactAllowed && Impact(system, after) is ImpactCourse impact && impact.Ut < nextUt)
             {
                 return "would put the vessel " + impact.Describe();
             }

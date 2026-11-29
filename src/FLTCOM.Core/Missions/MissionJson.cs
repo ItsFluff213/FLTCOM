@@ -47,6 +47,10 @@ namespace FLTCOM.Core.Missions
             {
                 w.Name("autoSystems"); w.Bool(false);
             }
+            if (op.Change.Override)
+            {
+                w.Name("override"); w.Bool(true);
+            }
             if (op.Change.Destination != null)
             {
                 w.Name("destination"); w.String(op.Change.Destination);
@@ -105,6 +109,7 @@ namespace FLTCOM.Core.Missions
                 w.Name("site"); w.String(landing.Site.ToString());
                 w.Name("latitude"); w.Number(landing.Latitude);
                 w.Name("longitude"); w.Number(landing.Longitude);
+                w.Name("exact"); w.Bool(landing.Exact);
                 w.EndObject();
             }
             w.Name("state"); w.String(op.State.ToString());
@@ -182,7 +187,8 @@ namespace FLTCOM.Core.Missions
             return new Operation(
                 node.Field(path, "id").AsString(path + ".id"),
                 node.Field(path, "codename").AsString(path + ".codename"),
-                ReadChange(node, path, kind).WithAutoSystems(node.TryField(path, "autoSystems")?.AsBool(path + ".autoSystems") ?? true),
+                ReadChange(node, path, kind).WithAutoSystems(node.TryField(path, "autoSystems")?.AsBool(path + ".autoSystems") ?? true)
+                    .WithOverride(node.TryField(path, "override")?.AsBool(path + ".override") ?? false),
                 node.Field(path, "vessels").AsArray(path + ".vessels", (v, i) => v.AsString(path + ".vessels[" + i + "]")),
                 node.Field(path, "burns").AsArray(path + ".burns", (b, i) => ReadBurn(b, path + ".burns[" + i + "]")),
                 StepMachine.Parse(node.Field(path, "state").AsString(path + ".state")),
@@ -215,10 +221,13 @@ namespace FLTCOM.Core.Missions
                 {
                     throw new ProtocolException(path + ".landing.site: unknown site " + siteText);
                 }
-                return OrbitChange.Land(LandingTarget.Of(
+                string? on = node.TryField(path, "destination")?.AsString(path + ".destination");
+                LandingTarget target = LandingTarget.Of(
                     site,
                     landing.Field(path + ".landing", "latitude").AsNumber(path + ".landing.latitude"),
-                    landing.Field(path + ".landing", "longitude").AsNumber(path + ".landing.longitude")));
+                    landing.Field(path + ".landing", "longitude").AsNumber(path + ".landing.longitude"),
+                    landing.TryField(path + ".landing", "exact")?.AsBool(path + ".landing.exact") ?? false);
+                return on == null ? OrbitChange.Land(target) : OrbitChange.LandOn(on, target);
             }
             if (kind == OrbitChangeKind.DeployConstellation)
             {

@@ -1,6 +1,6 @@
 [
   {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "type": "layout",
     "vesselId": 1101,
     "revision": 1,
@@ -163,7 +163,7 @@
     "model": "/art/craft/station.json"
   },
   {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "type": "layout",
     "vesselId": 1105,
     "revision": 1,
@@ -436,7 +436,7 @@
     "model": "/art/craft/two-stage.json"
   },
   {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "type": "layout",
     "vesselId": 1201,
     "revision": 1,
@@ -555,7 +555,7 @@
     "model": "/art/craft/single-stage.json"
   },
   {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "type": "layout",
     "vesselId": 1202,
     "revision": 1,
@@ -674,7 +674,7 @@
     "model": "/art/craft/single-stage.json"
   },
   {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "type": "layout",
     "vesselId": 1203,
     "revision": 1,
@@ -793,7 +793,7 @@
     "model": "/art/craft/single-stage.json"
   },
   {
-    "protocolVersion": 14,
+    "protocolVersion": 19,
     "type": "layout",
     "vesselId": 1204,
     "revision": 1,

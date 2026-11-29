@@ -5,6 +5,7 @@ using FLTCOM.Core.Missions;
 using FLTCOM.Core.Planning;
 using FLTCOM.Core.Protocol;
 using FLTCOM.Core.TwoBody;
+using LandingPrediction = FLTCOM.Core.Landing.LandingPrediction;
 using LandingTarget = FLTCOM.Core.Landing.LandingTarget;
 
 namespace FLTCOM.Core.Telemetry
@@ -172,16 +173,24 @@ namespace FLTCOM.Core.Telemetry
         }
     }
 
-    /// <summary>A stock waypoint FLTCOM places on a landing target. Angles in radians.</summary>
+    /// <summary>What a landing waypoint marks: the target the player picked, or where the craft is predicted to touch down.</summary>
+    public enum LandingMarkKind
+    {
+        Target,
+        Touchdown,
+    }
+
+    /// <summary>A stock waypoint FLTCOM places for a landing. Angles in radians. An operation has at most one mark of each kind.</summary>
     public sealed class LandingMark : IEquatable<LandingMark>
     {
-        public LandingMark(string operationId, string name, string body, double latitude, double longitude)
+        public LandingMark(string operationId, string name, string body, double latitude, double longitude, LandingMarkKind kind = LandingMarkKind.Target)
         {
             OperationId = operationId;
             Name = name;
             Body = body;
             Latitude = latitude;
             Longitude = longitude;
+            Kind = kind;
         }
 
         public string OperationId { get; }
@@ -189,29 +198,64 @@ namespace FLTCOM.Core.Telemetry
         public string Body { get; }
         public double Latitude { get; }
         public double Longitude { get; }
+        public LandingMarkKind Kind { get; }
+
+        /// <summary>True for the other mark's slot: the same operation and kind, wherever it is.</summary>
+        public bool SameSlot(LandingMark other) => OperationId == other.OperationId && Kind == other.Kind;
 
         public bool Equals(LandingMark? other) =>
-            other != null && OperationId == other.OperationId && Name == other.Name && Body == other.Body && Latitude == other.Latitude && Longitude == other.Longitude;
+            other != null && SameSlot(other) && Name == other.Name && Body == other.Body && Latitude == other.Latitude && Longitude == other.Longitude;
 
         public override bool Equals(object? obj) => Equals(obj as LandingMark);
 
-        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(OperationId);
+        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(OperationId) * 31 + (int)Kind;
+    }
+
+    /// <summary>A placed mark to move in place, and where to.</summary>
+    public sealed class LandingMarkMove
+    {
+        public LandingMarkMove(LandingMark from, LandingMark to)
+        {
+            From = from;
+            To = to;
+        }
+
+        public LandingMark From { get; }
+        public LandingMark To { get; }
     }
 
     /// <summary>
-    /// Which landing waypoints to place and which to take away. Only marks FLTCOM placed itself are ever taken away,
-    /// so a waypoint the player or a contract made is never touched.
+    /// Which landing waypoints to place, move and take away. Only marks FLTCOM placed itself are ever moved or taken
+    /// away, so a waypoint the player or a contract made is never touched.
     /// </summary>
     public static class LandingWaypointPlan
     {
-        /// <summary>The waypoint name for an operation, so the player can tell it on the map and the navball.</summary>
-        public static string NameFor(string codename) => "FLTCOM " + codename + " landing";
+        /// <summary>
+        /// How far a predicted touchdown has to drift before its waypoint follows, radians of arc: 20 m on the Mun,
+        /// 60 m on Kerbin. Below it the waypoint stays put rather than twitching with every new prediction.
+        /// </summary>
+        public const double MoveAngle = 1e-4;
+
+        private const string Prefix = "FLTCOM ";
+        private const string TouchdownSuffix = " touchdown";
+
+        /// <summary>The waypoint name for an operation's target, so the player can tell it on the map and the navball.</summary>
+        public static string NameFor(string codename) => Prefix + codename + " landing";
+
+        /// <summary>The waypoint name for an operation's predicted touchdown.</summary>
+        public static string TouchdownNameFor(string codename) => Prefix + codename + TouchdownSuffix;
+
+        /// <summary>True for a touchdown waypoint's name. Those move every few seconds, so the marker feed leaves them out.</summary>
+        public static bool IsTouchdownName(string name) =>
+            name.StartsWith(Prefix, StringComparison.Ordinal) && name.EndsWith(TouchdownSuffix, StringComparison.Ordinal);
 
         /// <summary>
-        /// One mark per approved landing that has not finished. The pad and the runway are on the home body; a custom
-        /// target is on the body the vessel is at, which <paramref name="bodyOfVessel"/> gives, or null when unknown.
+        /// One target mark per approved landing that has not finished, and a touchdown mark beside it once
+        /// <paramref name="touchdownOf"/> has a prediction that lands. The pad and the runway are on the home body; a
+        /// custom target, and any touchdown, is on the body the vessel is at, which <paramref name="bodyOfVessel"/>
+        /// gives, or null when unknown.
         /// </summary>
-        public static List<LandingMark> Wanted(IEnumerable<Operation> operations, string? homeBody, Func<string, string?> bodyOfVessel)
+        public static List<LandingMark> Wanted(IEnumerable<Operation> operations, string? homeBody, Func<string, string?> bodyOfVessel, Func<string, LandingPrediction?>? touchdownOf = null)
         {
             var marks = new List<LandingMark>();
             foreach (Operation op in operations)
@@ -221,36 +265,64 @@ namespace FLTCOM.Core.Telemetry
                 {
                     continue;
                 }
-                string? body = target.Site == LandingSiteKind.Custom ? bodyOfVessel(op.VesselIds[0]) : homeBody;
+                string? vesselBody = bodyOfVessel(op.VesselIds[0]);
+                string? body = target.Site == LandingSiteKind.Custom ? vesselBody : homeBody;
                 if (body != null)
                 {
                     marks.Add(new LandingMark(op.Id, NameFor(op.Codename), body, target.Latitude, target.Longitude));
+                }
+                LandingPrediction? touchdown = touchdownOf?.Invoke(op.Id);
+                if (touchdown != null && touchdown.Landed && vesselBody != null)
+                {
+                    marks.Add(new LandingMark(op.Id, TouchdownNameFor(op.Codename), vesselBody, touchdown.Latitude, touchdown.Longitude, LandingMarkKind.Touchdown));
                 }
             }
             return marks;
         }
 
-        public static (List<LandingMark> Add, List<LandingMark> Remove) Diff(IEnumerable<LandingMark> wanted, IEnumerable<LandingMark> placed)
+        /// <summary>
+        /// What to change so the placed marks match the wanted ones. A wanted mark whose slot already holds a placed
+        /// mark of the same name and body is a move when it lies more than <see cref="MoveAngle"/> away, and nothing
+        /// otherwise; any other difference takes the placed mark away and places the wanted one.
+        /// </summary>
+        public static (List<LandingMark> Add, List<LandingMark> Remove, List<LandingMarkMove> Move) Diff(IEnumerable<LandingMark> wanted, IEnumerable<LandingMark> placed)
         {
-            var want = new HashSet<LandingMark>(wanted);
-            var have = new HashSet<LandingMark>(placed);
+            var have = new List<LandingMark>(placed);
             var add = new List<LandingMark>();
             var remove = new List<LandingMark>();
-            foreach (LandingMark mark in want)
+            var move = new List<LandingMarkMove>();
+            var kept = new HashSet<LandingMark>();
+            foreach (LandingMark mark in wanted)
             {
-                if (!have.Contains(mark))
+                LandingMark? old = have.Find(m => m.SameSlot(mark));
+                if (old == null || old.Name != mark.Name || old.Body != mark.Body)
                 {
                     add.Add(mark);
+                    continue;
+                }
+                kept.Add(old);
+                if (Arc(old, mark) > MoveAngle)
+                {
+                    move.Add(new LandingMarkMove(old, mark));
                 }
             }
             foreach (LandingMark mark in have)
             {
-                if (!want.Contains(mark))
+                if (!kept.Contains(mark))
                 {
                     remove.Add(mark);
                 }
             }
-            return (add, remove);
+            return (add, remove, move);
+        }
+
+        /// <summary>Angle between two marks seen from the body's centre, radians.</summary>
+        private static double Arc(LandingMark a, LandingMark b)
+        {
+            double cos = Math.Sin(a.Latitude) * Math.Sin(b.Latitude) + Math.Cos(a.Latitude) * Math.Cos(b.Latitude) * Math.Cos(a.Longitude - b.Longitude);
+            double sin = Math.Sqrt(Math.Pow(Math.Cos(b.Latitude) * Math.Sin(a.Longitude - b.Longitude), 2)
+                + Math.Pow(Math.Cos(a.Latitude) * Math.Sin(b.Latitude) - Math.Sin(a.Latitude) * Math.Cos(b.Latitude) * Math.Cos(a.Longitude - b.Longitude), 2));
+            return Math.Atan2(sin, cos);
         }
     }
 }

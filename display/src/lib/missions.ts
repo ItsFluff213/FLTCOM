@@ -1,4 +1,4 @@
-import type { Body, BriefingMessage, BurnPlan, FlightAlarm, Missions, OperationState, OperationStatus } from "../protocol.gen.ts";
+import type { Body, BriefingMessage, BurnPlan, FlightAlarm, Missions, OperationState, OperationStatus, OrbitChangeRequest } from "../protocol.gen.ts";
 import type { Cue } from "./sound.ts";
 
 export const LIVE_STATES: readonly OperationState[] = ["approved", "uploaded", "waiting", "executing"];
@@ -42,6 +42,16 @@ export function approveBlocked(briefing: BriefingMessage): boolean {
     briefing.contingencies.some((note) => note.severity === "red") ||
     briefing.stages.some((line) => line.insufficient)
   );
+}
+
+/** OVERRIDE SAFETY shows while red contingencies block a plan that has burns to fly; with no burns there is nothing to override. */
+export function canOverride(briefing: BriefingMessage): boolean {
+  return briefing.burns.length > 0 && briefing.contingencies.some((note) => note.severity === "red");
+}
+
+/** The same orbit change asked again with the player's override: its reds come back amber and FLTCOM raises no crash alarms for it. */
+export function overridden(change: OrbitChangeRequest): OrbitChangeRequest {
+  return { ...change, override: true };
 }
 
 function statusAt(operation: OperationStatus, index: number): StepStatus {

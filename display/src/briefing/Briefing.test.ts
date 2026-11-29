@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type Body, type BriefingMessage, type BurnPlan, type Missions, type Orbit, type OperationStatus } from "../protocol.gen.ts";
 import { codename } from "../lib/codenames.ts";
-import { ALIGN_LEAD, alarmed, approveBlocked, burnPhase, conflictsOf, countdownTick, finalOrbit, marginText, missionCues, nextBurn, offsetText, steps } from "../lib/missions.ts";
+import { ALIGN_LEAD, alarmed, approveBlocked, burnPhase, canOverride, conflictsOf, countdownTick, finalOrbit, marginText, missionCues, nextBurn, offsetText, overridden, steps } from "../lib/missions.ts";
 
 const burn = (startUt: number, vesselId = 1): BurnPlan => ({ vesselId, label: "CIRCULARIZE BURN", nodeUt: startUt + 5, startUt, duration: 10, prograde: 100, normal: 0, radial: 0, deltaV: 100, orbitAfter: null });
 const operation = (patch: Partial<OperationStatus> = {}): OperationStatus => ({
   id: "op-1",
   codename: "IRON LANTERN",
-  change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null },
+  change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null },
   description: "circularize",
   state: "waiting",
   burns: [burn(1000), burn(2000)],
@@ -28,7 +28,7 @@ const briefing = (patch: Partial<BriefingMessage> = {}): BriefingMessage => ({
   codename: "IRON LANTERN",
   vesselId: 1,
   groupId: null,
-  change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null },
+  change: { kind: "circularize", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null },
   description: "circularize",
   burns: [burn(1000)],
   requiredDeltaV: 100,
@@ -42,6 +42,8 @@ const briefing = (patch: Partial<BriefingMessage> = {}): BriefingMessage => ({
   stagePlan: [],
   autoActions: [],
   deployment: null,
+  siteCheck: null,
+  approach: null,
   ...patch,
 });
 
@@ -67,6 +69,21 @@ describe("briefing approval", () => {
   it("blocks when a stage cannot cover its burns or no plan exists", () => {
     expect(approveBlocked(briefing({ stages: [{ vesselId: 1, stage: 1, deltaV: 10, assigned: 100, twr: 1, burnTime: 5, insufficient: true }] }))).toBe(true);
     expect(approveBlocked(briefing({ operationId: null, error: "no" }))).toBe(true);
+  });
+});
+
+describe("override safety", () => {
+  const red = [{ severity: "red" as const, vesselId: 1, text: "THE PASS DIPS INTO THE AIR" }];
+  it("is offered only while a red blocks a plan that has burns", () => {
+    expect(canOverride(briefing({ contingencies: red }))).toBe(true);
+    expect(canOverride(briefing())).toBe(false);
+    expect(canOverride(briefing({ contingencies: [{ severity: "amber", vesselId: 1, text: "overridden: THE PASS DIPS INTO THE AIR" }] }))).toBe(false);
+    expect(canOverride(briefing({ contingencies: red, burns: [] }))).toBe(false);
+  });
+  it("asks for the same change again with override true", () => {
+    const change = { ...briefing().change, kind: "transfer" as const, altitude: 30000, body: "Kerbin" };
+    expect(overridden(change)).toEqual({ ...change, override: true });
+    expect(change.override).toBeNull();
   });
 });
 

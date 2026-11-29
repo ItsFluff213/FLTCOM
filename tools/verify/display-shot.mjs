@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const USAGE = `usage: node tools/verify/display-shot.mjs --url <url> --selector <css> --out <file.png>
-  [--width 1280] [--height 800] [--mobile] [--timeout 20000]
+  [--width 1280] [--height 800] [--mobile] [--timeout 20000] [--click <css>]
   [--eval <js expression>] [--sample-ms <total ms> --every <ms> [--snap-at <ms>]] [--edge <path to msedge>]`;
 
 const { values: args } = parseArgs({
@@ -17,6 +17,7 @@ const { values: args } = parseArgs({
     height: { type: "string", default: "800" },
     mobile: { type: "boolean", default: false },
     timeout: { type: "string", default: "20000" },
+    click: { type: "string" },
     eval: { type: "string" },
     "sample-ms": { type: "string", default: "0" },
     every: { type: "string", default: "500" },
@@ -185,6 +186,20 @@ try {
     writeFileSync(out, Buffer.from(data, "base64"));
     console.log(`saved ${out}`);
   };
+
+  if (found && args.click) {
+    const point = await evaluate(
+      `(() => { const box = document.querySelector(${JSON.stringify(args.click)})?.getBoundingClientRect(); return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null; })()`,
+    );
+    if (point === null) {
+      throw new Error(`click target ${args.click} not found`);
+    }
+    // A real mouse press counts as a user gesture; element.click() in --eval does not, so audio stays locked.
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await page("Input.dispatchMouseEvent", { type, x: point.x, y: point.y, button: "left", clickCount: 1 });
+    }
+    console.log(`clicked ${args.click}`);
+  }
 
   if (found && args.eval) {
     const sampleStart = Date.now();

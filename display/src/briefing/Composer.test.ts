@@ -26,7 +26,7 @@ describe("deploy constellation", () => {
 
   it("sends the end of life the operator picked, and null for AUTO", () => {
     expect(END_OF_LIFE.map((choice) => choice.label)).toEqual(["AUTO", "BURN UP", "LAND HOME", "PARK"]);
-    expect(toDeployRequest(2863, 0, 0)).toMatchObject({ endOfLife: null });
+    expect(toDeployRequest(2863, 0, 0)).toMatchObject({ endOfLife: null, override: null });
     expect(toDeployRequest(2863, 90, 0, "park")).toMatchObject({ endOfLife: "park", inclination: Math.PI / 2 });
     expect(toDeployRequest(2863, 0, 0, "burnUp")).toEqual({ ...toRequest("deployConstellation", 2863, null), endOfLife: "burnUp" });
   });
@@ -34,7 +34,7 @@ describe("deploy constellation", () => {
 
 describe("toLaunchRequest", () => {
   it("launches to a circular orbit due east when only the apoapsis is given", () => {
-    expect(toLaunchRequest(80, null, null, null)).toEqual({ kind: "launch", altitude: 80000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null });
+    expect(toLaunchRequest(80, null, null, null)).toEqual({ kind: "launch", altitude: 80000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null });
   });
 
   it("carries a custom orbit, an inclination and a LAN in metres and radians", () => {
@@ -54,7 +54,7 @@ describe("toLaunchRequest", () => {
 
 describe("toRequest", () => {
   it("sends a transfer with its body and orbit altitude in metres", () => {
-    expect(toRequest("transfer", 50, null, "Mun")).toEqual({ kind: "transfer", altitude: 50000, periapsis: null, inclination: null, lan: null, body: "Mun", targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null });
+    expect(toRequest("transfer", 50, null, "Mun")).toEqual({ kind: "transfer", altitude: 50000, periapsis: null, inclination: null, lan: null, body: "Mun", targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null });
   });
 
   it("refuses a transfer without a body, and leaves the body empty for every other change", () => {
@@ -74,7 +74,7 @@ describe("toRequest", () => {
 
 describe("rendezvous", () => {
   it("names the picked target and waits until one is picked", () => {
-    expect(toMeetRequest("rendezvous", 4242)).toEqual({ kind: "rendezvous", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: 4242, targetPortId: null, landing: null, autoSystems: null, endOfLife: null });
+    expect(toMeetRequest("rendezvous", 4242)).toEqual({ kind: "rendezvous", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: 4242, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null });
     expect(toMeetRequest("rendezvous", null)).toBeNull();
     expect(toRequest("rendezvous", 100, 0)).toBeNull();
   });
@@ -91,7 +91,7 @@ describe("dock", () => {
   const targets = [{ id: 7, name: "Station", ports: [port(71, "size1", false), port(72, "size1", true), port(73, "size2", true)] }, { id: 8, name: "Probe" }];
 
   it("sends the overridden port, or none so the plugin picks", () => {
-    expect(toMeetRequest("dock", 7, 72)).toEqual({ kind: "dock", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: 7, targetPortId: 72, landing: null, autoSystems: null, endOfLife: null });
+    expect(toMeetRequest("dock", 7, 72)).toEqual({ kind: "dock", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: 7, targetPortId: 72, landing: null, autoSystems: null, endOfLife: null, override: null });
     expect(toMeetRequest("dock", 7, null)?.targetPortId).toBeNull();
     expect(toMeetRequest("rendezvous", 7, 72)?.targetPortId).toBeNull();
     expect(toMeetRequest("dock", null, 72)).toBeNull();
@@ -119,11 +119,12 @@ describe("toLandRequest", () => {
       body: null,
       targetVesselId: null,
       targetPortId: null,
-      landing: { site: "launchPad", latitude: 0, longitude: 0 },
+      landing: { site: "launchPad", latitude: 0, longitude: 0, exact: null },
       autoSystems: null,
       endOfLife: null,
+      override: null,
     });
-    expect(toLandRequest("runway", 5, 5)?.landing).toEqual({ site: "runway", latitude: 0, longitude: 0 });
+    expect(toLandRequest("runway", 5, 5)?.landing).toEqual({ site: "runway", latitude: 0, longitude: 0, exact: null });
   });
 
   it("carries custom coordinates in radians, east positive", () => {
@@ -137,6 +138,12 @@ describe("toLandRequest", () => {
     expect(toLandRequest("custom", null, 10)).toBeNull();
     expect(toLandRequest("custom", 91, 10)).toBeNull();
     expect(toLandRequest("custom", 0, 181)).toBeNull();
+  });
+
+  it("names another body for a landing straight from this orbit, at coordinates only", () => {
+    expect(toLandRequest("custom", 3, 60, "Mun")?.body).toBe("Mun");
+    expect(toLandRequest("custom", 3, 60)?.body).toBeNull();
+    expect(toLandRequest("launchPad", null, null, "Mun")).toBeNull();
   });
 
   it("is offered for one vessel, not for a group", () => {

@@ -12,7 +12,7 @@ export function apsisAltitudes(orbit: Orbit, body: Body): { apoapsisAltitude: nu
   return { apoapsisAltitude, periapsisAltitude };
 }
 
-function advance(orbit: Orbit, gravParameter: number, dt: number): Orbit {
+export function advance(orbit: Orbit, gravParameter: number, dt: number): Orbit {
   const meanAnomaly = orbit.meanAnomaly + meanMotion(orbit, gravParameter) * dt;
   return { ...orbit, meanAnomaly: orbit.eccentricity < 1 ? ((meanAnomaly % TWO_PI) + TWO_PI) % TWO_PI : meanAnomaly };
 }

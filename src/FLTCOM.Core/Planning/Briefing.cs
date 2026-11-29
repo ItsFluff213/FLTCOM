@@ -120,9 +120,10 @@ namespace FLTCOM.Core.Planning
 
     public sealed class Briefing
     {
-        public Briefing(string operationName, string change, IReadOnlyList<PlannedBurn> burns, double requiredDeltaV, double availableDeltaV, double margin, IReadOnlyList<BriefedStage> stages, IReadOnlyList<Contingency> contingencies, PorkchopGrid? porkchop = null, LandingPrediction? landing = null, Constellation.DeployPlan? deployment = null)
+        public Briefing(string operationName, string change, IReadOnlyList<PlannedBurn> burns, double requiredDeltaV, double availableDeltaV, double margin, IReadOnlyList<BriefedStage> stages, IReadOnlyList<Contingency> contingencies, PorkchopGrid? porkchop = null, LandingPrediction? landing = null, Constellation.DeployPlan? deployment = null, DirectApproach? approach = null)
         {
             Deployment = deployment;
+            Approach = approach;
             Porkchop = porkchop;
             OperationName = operationName;
             Change = change;
@@ -162,10 +163,20 @@ namespace FLTCOM.Core.Planning
         /// <summary>The releases and the carrier's return behind a constellation deployment, null otherwise.</summary>
         public Constellation.DeployPlan? Deployment { get; }
 
+        /// <summary>The cost and arrival speed of a landing straight from another body's orbit, null otherwise.</summary>
+        public DirectApproach? Approach { get; }
+
         public bool CanApprove => Contingencies.All(c => c.Severity != Severity.Red);
 
         public Briefing Adding(IEnumerable<Contingency> more) =>
-            new Briefing(OperationName, Change, Burns, RequiredDeltaV, AvailableDeltaV, Margin, Stages, Contingencies.Concat(more).ToList(), Porkchop, Landing, Deployment);
+            new Briefing(OperationName, Change, Burns, RequiredDeltaV, AvailableDeltaV, Margin, Stages, Contingencies.Concat(more).ToList(), Porkchop, Landing, Deployment, Approach);
+
+        /// <summary>The player's override: every red contingency turns amber, marked overridden. A plan with no burns stays as it is, since there is nothing to fly.</summary>
+        public Briefing Overridden() =>
+            Burns.Count == 0 ? this
+            : new Briefing(OperationName, Change, Burns, RequiredDeltaV, AvailableDeltaV, Margin, Stages,
+                Contingencies.Select(c => c.Severity == Severity.Red ? new Contingency(Severity.Amber, c.VesselId, "overridden: " + c.Text) : c).ToList(),
+                Porkchop, Landing, Deployment, Approach);
 
         public string Format(double now)
         {
@@ -225,7 +236,7 @@ namespace FLTCOM.Core.Planning
             }
             var ground = FlightSafety.Check(tasks, b.Burns).ToList();
             return ground.Count == 0 ? b
-                : new Briefing(b.OperationName, b.Change, b.Burns, b.RequiredDeltaV, b.AvailableDeltaV, b.Margin, b.Stages, b.Contingencies.Concat(ground).ToList(), b.Porkchop, b.Landing, b.Deployment);
+                : new Briefing(b.OperationName, b.Change, b.Burns, b.RequiredDeltaV, b.AvailableDeltaV, b.Margin, b.Stages, b.Contingencies.Concat(ground).ToList(), b.Porkchop, b.Landing, b.Deployment, b.Approach);
         }
 
         private static Briefing Plan(string operationName, OrbitChange change, IReadOnlyList<VesselTask> tasks, double now, double surfaceGravity, IReadOnlyList<Contingency>? gates, VesselTask? target)
@@ -244,6 +255,10 @@ namespace FLTCOM.Core.Planning
             if (OrbitChange.Meets(change.Kind))
             {
                 return RendezvousBriefing.Build(operationName, change, tasks, target, now, surfaceGravity, contingencies);
+            }
+            if (change.Kind == OrbitChangeKind.Land && change.Destination != null && tasks.Count > 0 && tasks[0].Body.Name != change.Destination)
+            {
+                return DirectLandingBriefing.Build(operationName, change, tasks, now, surfaceGravity, contingencies);
             }
             if (change.Kind == OrbitChangeKind.Land)
             {

@@ -62,7 +62,7 @@ namespace FLTCOM.Core.Landing
         public static double DeorbitPeriapsis(LandingBody body) =>
             body.AtmosphereHeight > 0 ? body.Radius + 0.3 * body.AtmosphereHeight : 0.9 * body.Radius;
 
-        public static LandingPlan Plan(LandingBody body, LandingCraft craft, OrbitElements orbit, LandingTarget target, double targetAltitude, double earliestUt)
+        public static LandingPlan Plan(LandingBody body, LandingCraft craft, OrbitElements orbit, LandingTarget target, double targetAltitude, double earliestUt, Clearance? clearance = null)
         {
             if (orbit.Eccentricity >= 1)
             {
@@ -73,7 +73,7 @@ namespace FLTCOM.Core.Landing
             {
                 return LandingPlan.Fail("the vessel is not in a stable orbit; the landing starts from orbit");
             }
-            var solver = new Solver(body, craft, orbit, target, targetAltitude);
+            var solver = new Solver(body, craft, orbit, target, targetAltitude, clearance);
             double step = orbit.Period / StepsPerOrbit;
             var crossings = new List<double>();
             double previousUt = earliestUt;
@@ -110,8 +110,9 @@ namespace FLTCOM.Core.Landing
             private readonly LandingTarget _target;
             private readonly double _targetAltitude;
             private readonly double _periapsis;
+            private readonly Clearance? _clearance;
 
-            public Solver(LandingBody body, LandingCraft craft, OrbitElements orbit, LandingTarget target, double targetAltitude)
+            public Solver(LandingBody body, LandingCraft craft, OrbitElements orbit, LandingTarget target, double targetAltitude, Clearance? clearance)
             {
                 _body = body;
                 _craft = craft;
@@ -119,6 +120,7 @@ namespace FLTCOM.Core.Landing
                 _target = target;
                 _targetAltitude = targetAltitude;
                 _periapsis = DeorbitPeriapsis(body);
+                _clearance = clearance;
             }
 
             public double? AlongError(double ut, double normal, double tolerance) =>
@@ -172,7 +174,7 @@ namespace FLTCOM.Core.Landing
                 Vector3d burn = Burn(s, normal);
                 var after = new StateVector(s.Position, s.Velocity + burn);
                 LandingCraft craft = _craft.AfterBurn(burn.Magnitude);
-                LandingPrediction p = ReentryPredictor.Predict(_body, craft, after, ut, ReentrySettings.For(_body, craft, _targetAltitude, tolerance));
+                LandingPrediction p = ReentryPredictor.Predict(_body, craft, after, ut, ReentrySettings.For(_body, craft, _targetAltitude, tolerance, _clearance));
                 if (!p.Landed)
                 {
                     return null;

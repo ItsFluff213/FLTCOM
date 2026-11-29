@@ -26,6 +26,9 @@
       <dt>TARGET</dt><dd>{view.target}</dd>
       {#if view.predicted}<dt>PREDICTED</dt><dd>{view.predicted}</dd>{/if}
       {#if view.miss}<dt>MISS</dt><dd data-descent-miss>{view.miss}</dd>{/if}
+      {#if view.floor}<dt>HIGH GROUND</dt><dd data-descent-floor>STAYS OVER {view.floor}</dd>{/if}
+      {#if view.stopping}<dt>TERRAIN</dt><dd class="warn" data-descent-stopping>GROUND AHEAD · FULL STOP</dd>{/if}
+      {#if view.touchdown}<dt>SPOT</dt><dd class:warn={view.steepTouchdown} data-descent-touchdown>{view.touchdown}</dd>{/if}
     </dl>
   </div>
 {/if}
@@ -48,6 +51,10 @@
   .released {
     border: 2px solid var(--alert);
     background: color-mix(in srgb, var(--alert) 18%, transparent);
+  }
+
+  .warn {
+    color: #ffb000;
   }
 
   .released .phase,

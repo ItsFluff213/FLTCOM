@@ -10,7 +10,7 @@ import { createMissions, planBriefing } from "./missions.mjs";
 const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../tests/fixtures/telemetry");
 const fleet = JSON.parse(readFileSync(join(dir, "relay-ring.json"), "utf8"));
 const RELAYS = [1201, 1202, 1203, 1204];
-const spread = { kind: "spreadEvenly", altitude: 900000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null };
+const spread = { kind: "spreadEvenly", altitude: 900000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null };
 const request = (groupId, change = spread) => ({ type: "brief", requestId: 1, vesselId: RELAYS[0], groupId, change, codename: null, pinnedStage: null });
 const valid = (message) => assert.equal(parseServerMessage(JSON.stringify({ ...message, protocolVersion: PROTOCOL_VERSION })).ok, true, JSON.stringify(message).slice(0, 200));
 
@@ -87,7 +87,7 @@ describe("mock groups", () => {
     const groups = createGroups();
     groups.edit(fleet, { action: "create", groupId: null, name: "Mixed", vesselIds: [fleet.activeVesselId, 1201] });
     const missions = createMissions();
-    const briefing = missions.briefGroup(fleet, request("g1", { kind: "raiseApoapsis", altitude: 20000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null }), groups.find("g1"));
+    const briefing = missions.briefGroup(fleet, request("g1", { kind: "raiseApoapsis", altitude: 20000, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null }), groups.find("g1"));
     missions.approve({ operationId: briefing.operationId, codename: "MIXED" }, fleet.ut);
     const own = briefing.burns.find((burn) => burn.vesselId === fleet.activeVesselId);
     let ut = fleet.ut;
@@ -109,7 +109,7 @@ describe("mock groups", () => {
   });
 
   it("briefs a moon transfer as a leave burn and a capture that ends around the moon", () => {
-    const change = { kind: "transfer", altitude: 50000, periapsis: null, inclination: null, lan: null, body: "Mun", targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null };
+    const change = { kind: "transfer", altitude: 50000, periapsis: null, inclination: null, lan: null, body: "Mun", targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null };
     const briefing = planBriefing(fleet, { ...request(null, change), vesselId: 1101 }, 1);
     valid(briefing);
     assert.equal(briefing.error, null);
@@ -120,7 +120,7 @@ describe("mock groups", () => {
   });
 
   it("briefs a planet transfer as a leave burn, a course correction and a capture, with a porkchop plot", () => {
-    const change = { kind: "transfer", altitude: 100000, periapsis: null, inclination: null, lan: null, body: "Duna", targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null };
+    const change = { kind: "transfer", altitude: 100000, periapsis: null, inclination: null, lan: null, body: "Duna", targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null };
     const briefing = planBriefing(fleet, { ...request(null, change), vesselId: 1101 }, 1);
     valid(briefing);
     assert.equal(briefing.error, null);

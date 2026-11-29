@@ -79,8 +79,10 @@ namespace FLTCOM.Core.Landing
 
         public double Tolerance { get; }
 
-        public static ReentrySettings For(LandingBody body, LandingCraft craft, double landingAltitude, double tolerance = 0.01) =>
-            new ReentrySettings(landingAltitude, DescentRules.Policy(body, craft, landingAltitude), DescentRules.DecelerationEndAltitude(body, craft, landingAltitude), craft.HasChutes && body.AtmosphereHeight > 0, tolerance);
+        /// <param name="clearance">High ground between the vessel and the target, which the braking ends above while it is ahead.</param>
+        public static ReentrySettings For(LandingBody body, LandingCraft craft, double landingAltitude, double tolerance = 0.01, Clearance? clearance = null) =>
+            new ReentrySettings(landingAltitude, DescentRules.Policy(body, craft, landingAltitude, clearance),
+                DescentRules.DecelerationEndAltitude(body, craft, landingAltitude, clearance?.Floor ?? double.NegativeInfinity), craft.HasChutes && body.AtmosphereHeight > 0, tolerance);
     }
 
     public static class ReentryPredictor
@@ -129,7 +131,11 @@ namespace FLTCOM.Core.Landing
                 _v = state.Velocity;
                 _t = ut;
                 double energy = Vector3d.Dot(_v, _v) / 2 - _body.Mu / _x.Magnitude;
-                OrbitElements? orbit = energy < 0 ? OrbitElements.FromState(_body.Mu, state, ut) : null;
+                double e = Kepler.EccentricityVector(_body.Mu, state).Magnitude;
+                // A state falling nearly straight down, or on a nearly parabolic pass, has e close to 1: neither the
+                // ellipse nor the hyperbola formulas hold there, so the coast is integrated step by step instead.
+                OrbitElements? orbit = OrbitElements.Closes(_body.Mu, state) ? OrbitElements.FromState(_body.Mu, state, ut) : null;
+                bool open = orbit == null && energy > 0 && e > 1 + 1e-6;
                 if (orbit != null && orbit.PeriapsisRadius > Math.Max(_decelRadius, _aerobrakedRadius) && orbit.PeriapsisRadius > _landingRadius)
                 {
                     return Result(LandingOutcome.NoReentry);
@@ -138,7 +144,12 @@ namespace FLTCOM.Core.Landing
                 {
                     AdvanceToFreefallEnd(orbit);
                 }
+                else if (open ? !AdvanceOnOpenPath(state) : !AdvanceByIntegration())
+                {
+                    return Result(LandingOutcome.NoReentry);
+                }
                 double freefallEnd = _t;
+                _pausedUntil = _t + _craft.Thrust.Pause;
                 _startX = _x;
                 double maxT = _t + MaxOrbits * Angles.TwoPi * Math.Sqrt(Math.Pow(_x.Magnitude, 3) / _body.Mu);
                 bool aerobrake = false;
@@ -211,9 +222,90 @@ namespace FLTCOM.Core.Landing
                 _v = s.Velocity;
             }
 
-            private bool FreefallEnded(OrbitElements orbit, double ut)
+            /// <summary>
+            /// An arrival from another body's sphere of influence falls on its conic until the braking would begin, as a
+            /// closed orbit does; false when the pass rounds periapsis first and never comes down.
+            /// </summary>
+            private bool AdvanceOnOpenPath(StateVector start)
             {
-                StateVector s = orbit.StateAt(ut);
+                if (FreefallEnded(start, _t))
+                {
+                    return true;
+                }
+                double upper = Kepler.TimeToPeriapsis(_body.Mu, start);
+                if (upper <= 0 || !FreefallEnded(Kepler.Propagate(_body.Mu, start, upper), _t + upper))
+                {
+                    return false;
+                }
+                double lower = 0;
+                while (upper - lower > 0.5)
+                {
+                    double mid = (upper + lower) / 2;
+                    if (FreefallEnded(Kepler.Propagate(_body.Mu, start, mid), _t + mid))
+                    {
+                        upper = mid;
+                    }
+                    else
+                    {
+                        lower = mid;
+                    }
+                }
+                double coast = (upper + lower) / 2;
+                StateVector s = Kepler.Propagate(_body.Mu, start, coast);
+                _t += coast;
+                _x = s.Position;
+                _v = s.Velocity;
+                return true;
+            }
+
+            /// <summary>
+            /// The coast of a radial or nearly parabolic state, integrated until the braking would begin; false when it
+            /// climbs away faster than escape speed or never comes down within the step limit.
+            /// </summary>
+            private bool AdvanceByIntegration()
+            {
+                double most = MaxDt;
+                for (int i = 0; i < MaxSteps; i++)
+                {
+                    if (FreefallEnded(new StateVector(_x, _v), _t))
+                    {
+                        return true;
+                    }
+                    double r = _x.Magnitude;
+                    if (Vector3d.Dot(_x, _v) > 0 && Vector3d.Dot(_v, _v) >= 2 * _body.Mu / r && _body.Density(r - _body.Radius) <= 0)
+                    {
+                        return false;
+                    }
+                    double dt = Math.Max(MinDt, Math.Min(most, 0.002 * r / Math.Max(1, _v.Magnitude)));
+                    Vector3d x0 = _x, v0 = _v;
+                    double t0 = _t;
+                    Rk4(dt);
+                    if (dt > 0.5 && FreefallEnded(new StateVector(_x, _v), _t))
+                    {
+                        _x = x0;
+                        _v = v0;
+                        _t = t0;
+                        most = dt / 4;
+                    }
+                }
+                return false;
+            }
+
+            private void Rk4(double dt)
+            {
+                Vector3d a1 = Accel(_x, _v);
+                Vector3d a2 = Accel(_x + 0.5 * dt * _v, _v + 0.5 * dt * a1);
+                Vector3d a3 = Accel(_x + 0.5 * dt * (_v + 0.5 * dt * a1), _v + 0.5 * dt * a2);
+                Vector3d a4 = Accel(_x + dt * (_v + 0.5 * dt * a2), _v + dt * a3);
+                _x += dt * (_v + dt / 6 * (a1 + a2 + a3));
+                _v += dt / 6 * (a1 + 2 * a2 + 2 * a3 + a4);
+                _t += dt;
+            }
+
+            private bool FreefallEnded(OrbitElements orbit, double ut) => FreefallEnded(orbit.StateAt(ut), ut);
+
+            private bool FreefallEnded(StateVector s, double ut)
+            {
                 Vector3d air = _body.AirVelocity(s.Position, s.Velocity);
                 double r = s.Position.Magnitude;
                 if (r < _aerobrakedRadius || r < _landingRadius)
@@ -228,7 +320,7 @@ namespace FLTCOM.Core.Landing
                 {
                     return true;
                 }
-                return _settings.Policy != null && air.Magnitude > _settings.Policy.MaxAllowedSpeed(s.Position, air);
+                return _settings.Policy != null && air.Magnitude > _settings.Policy.MaxAllowedSpeed(s.Position, air, ut);
             }
 
             private void BS34Step()
@@ -284,22 +376,44 @@ namespace FLTCOM.Core.Landing
                 }
             }
 
+            /// <summary>
+            /// Brakes down to the policy's speed with the thrust of the stage burning by then: once a stage's delta-v is
+            /// spent its engines are dropped, nothing pushes for the staging pause, and the next stage pushes with its own.
+            /// </summary>
             private void LimitSpeed()
             {
                 if (_settings.Policy == null || _craft.MaxAccel <= 0)
                 {
                     return;
                 }
+                StagedThrust rest = _craft.Thrust.Burning.After(_deltaV);
+                int left = rest.Stages.Count;
+                if (_stagesLeft >= 0 && left < _stagesLeft)
+                {
+                    _pausedUntil = _t + StagedThrust.StagingPause;
+                }
+                _stagesLeft = left;
+                if (_t < _pausedUntil)
+                {
+                    return;
+                }
                 Vector3d air = _body.AirVelocity(_x, _v);
-                double max = _settings.Policy.MaxAllowedSpeed(_x, air);
+                double max = _settings.Policy.MaxAllowedSpeed(_x, air, _t, _deltaV);
                 if (air.Magnitude > max)
                 {
-                    double dv = Math.Min(air.Magnitude - max, _dtTaken * _craft.MaxAccel);
+                    double dv = Math.Min(air.Magnitude - max, _dtTaken * rest.Accel);
+                    if (!rest.Unlimited && rest.Stages.Count > 0)
+                    {
+                        dv = Math.Min(dv, rest.DeltaV);
+                    }
                     air -= dv * air.Normalized;
                     _deltaV += dv;
                     _v = air + Vector3d.Cross(_body.Spin, _x);
                 }
             }
+
+            private int _stagesLeft = -1;
+            private double _pausedUntil = double.NegativeInfinity;
 
             private Vector3d Accel(Vector3d x, Vector3d v)
             {

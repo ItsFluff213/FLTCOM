@@ -8,7 +8,7 @@ import { createMissions } from "./missions.mjs";
 
 const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../tests/fixtures/telemetry");
 const fleet = JSON.parse(readFileSync(join(dir, "relay-ring.json"), "utf8"));
-const meet = (targetVesselId, targetPortId = null) => ({ kind: "rendezvous", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId, targetPortId, landing: null, autoSystems: null, endOfLife: null });
+const meet = (targetVesselId, targetPortId = null) => ({ kind: "rendezvous", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId, targetPortId, landing: null, autoSystems: null, endOfLife: null, override: null });
 const request = (vesselId, change) => ({ type: "brief", requestId: 1, vesselId, groupId: null, change, codename: null, pinnedStage: null });
 const valid = (message) => assert.equal(parseServerMessage(JSON.stringify({ ...message, protocolVersion: PROTOCOL_VERSION })).ok, true, JSON.stringify(message).slice(0, 200));
 

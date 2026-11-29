@@ -104,7 +104,7 @@ describe("connect", () => {
     sockets[0].close();
     const lost = last();
     expect(lost.status).toBe("lost");
-    expect(lost.status === "lost" && lost.lastFleet?.vessels).toHaveLength(7);
+    expect(lost.status === "lost" && lost.lastFleet?.vessels).toHaveLength(10);
 
     vi.advanceTimersByTime(RETRY_MS - 1);
     expect(sockets).toHaveLength(1);
@@ -119,7 +119,7 @@ describe("connect", () => {
     sockets[2].open();
     sockets[2].receive(hello());
     const live = last();
-    expect(live.status === "live" && live.fleet?.vessels).toHaveLength(7);
+    expect(live.status === "live" && live.fleet?.vessels).toHaveLength(10);
   });
 
   it("rejects a server with another protocol version, closes, and stops retrying", () => {
@@ -200,7 +200,7 @@ describe("connect", () => {
     vi.advanceTimersByTime(1);
     const stale = last();
     expect(stale.status).toBe("stale");
-    expect(stale.status === "stale" && stale.fleet.vessels).toHaveLength(7);
+    expect(stale.status === "stale" && stale.fleet.vessels).toHaveLength(10);
 
     sockets[0].receive(fleetText);
     expect(last().status).toBe("live");
@@ -289,6 +289,32 @@ describe("socketUrl", () => {
     sockets[0].receive(hello());
     sockets[0].receive(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "layout", vesselId: 1105, revision: 1, parts: [], model: null }));
     expect(layouts).toEqual([1105]);
+    stop();
+  });
+
+  it("hands relief tiles and SCANsat coverage to onSurface and keeps the fleet", () => {
+    const surface: string[] = [];
+    const links: Link[] = [];
+    const sockets: FakeSocket[] = [];
+    const stop = connect({
+      url: "ws://test/ws",
+      onLink: (link) => links.push(link),
+      onSurface: (message) => surface.push(`${message.type}:${message.body}`),
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    });
+    sockets[0].open();
+    sockets[0].receive(hello());
+    sockets[0].receive(fleetText);
+    const live = links[links.length - 1];
+    const heights = btoa(String.fromCharCode(...new Uint8Array(2 * 2 * 2)));
+    sockets[0].receive(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "relief", body: "Mun", level: 0, x: 1, y: 0, width: 2, height: 2, minAltitude: 0, maxAltitude: 10, heights }));
+    sockets[0].receive(JSON.stringify({ protocolVersion: PROTOCOL_VERSION, type: "scanCoverage", body: "Mun", width: 360, height: 180, fraction: 0, cells: btoa("\0".repeat(8100)) }));
+    expect(surface).toEqual(["relief:Mun", "scanCoverage:Mun"]);
+    expect(links[links.length - 1]).toBe(live);
     stop();
   });
 });

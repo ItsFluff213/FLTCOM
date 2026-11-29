@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 14,
+  "protocolVersion": 19,
   "type": "fleet",
   "seq": 0,
   "ut": 5184000,
@@ -14378,5 +14378,803 @@
       "spaceObject": null
     }
   ],
-  "markers": null
+  "markers": null,
+  "comms": {
+    "stations": [
+      {
+        "id": "station:KSC",
+        "name": "Kerbal Space Center",
+        "body": "Kerbin",
+        "latitude": -0.0016964600329384882,
+        "longitude": -1.3012773477141761,
+        "altitude": 70
+      },
+      {
+        "id": "station:Baikerbanur",
+        "name": "Baikerbanur",
+        "body": "Kerbin",
+        "latitude": 0.3606461099858483,
+        "longitude": -2.555528544062617,
+        "altitude": 430
+      }
+    ],
+    "links": [
+      {
+        "from": "vessel:300000",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:315838",
+        "to": "vessel:537570",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:323757",
+        "to": "vessel:545489",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:331676",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:339595",
+        "to": "station:KSC",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:347514",
+        "to": "vessel:688031",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:355433",
+        "to": "vessel:688031",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:363352",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:371271",
+        "to": "station:KSC",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:379190",
+        "to": "vessel:450461",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:387109",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:395028",
+        "to": "vessel:537570",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:402947",
+        "to": "vessel:363352",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:410866",
+        "to": "station:Baikerbanur",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:418785",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:442542",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:450461",
+        "to": "station:KSC",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:466299",
+        "to": "vessel:450461",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:482137",
+        "to": "station:KSC",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:490056",
+        "to": "vessel:545489",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:497975",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:505894",
+        "to": "vessel:387109",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:521732",
+        "to": "vessel:450461",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:529651",
+        "to": "station:KSC",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:537570",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:545489",
+        "to": "vessel:450461",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:553408",
+        "to": "vessel:688031",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:561327",
+        "to": "vessel:688031",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:577165",
+        "to": "vessel:450461",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:585084",
+        "to": "vessel:545489",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:593003",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:608841",
+        "to": "vessel:450461",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:616760",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:624679",
+        "to": "vessel:521732",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:632598",
+        "to": "vessel:331676",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:640517",
+        "to": "vessel:688031",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:648436",
+        "to": "vessel:545489",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:664274",
+        "to": "station:Baikerbanur",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:672193",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:680112",
+        "to": "station:Baikerbanur",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:688031",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:695950",
+        "to": "vessel:545489",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:711788",
+        "to": "station:Baikerbanur",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:727626",
+        "to": "vessel:545489",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:735545",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:743464",
+        "to": "station:Baikerbanur",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:751383",
+        "to": "vessel:450461",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:759302",
+        "to": "station:Baikerbanur",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:767221",
+        "to": "station:KSC",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:783059",
+        "to": "vessel:363352",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:790978",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:798897",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:806816",
+        "to": "vessel:450461",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:814735",
+        "to": "vessel:418785",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:822654",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:830573",
+        "to": "station:KSC",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:838492",
+        "to": "station:Baikerbanur",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:846411",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:862249",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:870168",
+        "to": "vessel:450461",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:878087",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:886006",
+        "to": "vessel:418785",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:909763",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:917682",
+        "to": "vessel:450461",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:925601",
+        "to": "vessel:450461",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:933520",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:941439",
+        "to": "vessel:537570",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:949358",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:996872",
+        "to": "station:Baikerbanur",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1012710",
+        "to": "vessel:418785",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1020629",
+        "to": "vessel:521732",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1028548",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1036467",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1052305",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1060224",
+        "to": "vessel:331676",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1076062",
+        "to": "vessel:300000",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1091900",
+        "to": "station:Baikerbanur",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1107738",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1115657",
+        "to": "vessel:545489",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1131495",
+        "to": "vessel:300000",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1139414",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1147333",
+        "to": "vessel:363352",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1163171",
+        "to": "vessel:450461",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1171090",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1179009",
+        "to": "vessel:450461",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1194847",
+        "to": "station:KSC",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1202766",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1210685",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1218604",
+        "to": "vessel:450461",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1226523",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1234442",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1242361",
+        "to": "vessel:450461",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:1250280",
+        "to": "vessel:418785",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1258199",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1266118",
+        "to": "vessel:450461",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1274037",
+        "to": "vessel:521732",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1281956",
+        "to": "vessel:363352",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1289875",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1297794",
+        "to": "vessel:537570",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1305713",
+        "to": "vessel:450461",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1313632",
+        "to": "vessel:300000",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1321551",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1329470",
+        "to": "vessel:450461",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:1337389",
+        "to": "station:KSC",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1345308",
+        "to": "vessel:688031",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1353227",
+        "to": "vessel:450461",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1369065",
+        "to": "station:KSC",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1376984",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1384903",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1392822",
+        "to": "station:Baikerbanur",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1400741",
+        "to": "station:KSC",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1408660",
+        "to": "station:Baikerbanur",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1424498",
+        "to": "vessel:450461",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1440336",
+        "to": "vessel:521732",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1448255",
+        "to": "vessel:450461",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1456174",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1464093",
+        "to": "vessel:363352",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1472012",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1479931",
+        "to": "station:KSC",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1487850",
+        "to": "station:Baikerbanur",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1495769",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1503688",
+        "to": "vessel:521732",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:1519526",
+        "to": "station:Baikerbanur",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1535364",
+        "to": "vessel:450461",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1543283",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1551202",
+        "to": "station:Baikerbanur",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1559121",
+        "to": "vessel:331676",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1582878",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1598716",
+        "to": "station:Baikerbanur",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1606635",
+        "to": "vessel:300000",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1614554",
+        "to": "station:Baikerbanur",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1622473",
+        "to": "vessel:450461",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1630392",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1638311",
+        "to": "vessel:450461",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1646230",
+        "to": "vessel:450461",
+        "strength": 0.91
+      },
+      {
+        "from": "vessel:1654149",
+        "to": "vessel:331676",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1669987",
+        "to": "vessel:300000",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1685825",
+        "to": "vessel:450461",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1693744",
+        "to": "vessel:537570",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1701663",
+        "to": "vessel:688031",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1709582",
+        "to": "vessel:521732",
+        "strength": 0.85
+      },
+      {
+        "from": "vessel:1725420",
+        "to": "station:Baikerbanur",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1741258",
+        "to": "vessel:450461",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1749177",
+        "to": "vessel:450461",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1765015",
+        "to": "vessel:450461",
+        "strength": 0.57
+      },
+      {
+        "from": "vessel:1772934",
+        "to": "vessel:418785",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1780853",
+        "to": "vessel:450461",
+        "strength": 0.41
+      },
+      {
+        "from": "vessel:1788772",
+        "to": "vessel:450461",
+        "strength": 0.63
+      },
+      {
+        "from": "vessel:1804610",
+        "to": "vessel:450461",
+        "strength": 0.46
+      },
+      {
+        "from": "vessel:1812529",
+        "to": "vessel:331676",
+        "strength": 0.68
+      },
+      {
+        "from": "vessel:1828367",
+        "to": "station:KSC",
+        "strength": 0.52
+      },
+      {
+        "from": "vessel:1836286",
+        "to": "vessel:387109",
+        "strength": 0.74
+      },
+      {
+        "from": "vessel:1844205",
+        "to": "vessel:450461",
+        "strength": 0.35
+      },
+      {
+        "from": "vessel:1860043",
+        "to": "vessel:545489",
+        "strength": 0.79
+      },
+      {
+        "from": "vessel:1875881",
+        "to": "vessel:688031",
+        "strength": 0.63
+      }
+    ]
+  },
+  "scanSat": false
 }

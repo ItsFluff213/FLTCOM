@@ -21,6 +21,7 @@ import {
   type Anchor,
   type View,
 } from "./camera.ts";
+import { linkColor } from "./comms.ts";
 import { fallbackGeometry, loadCraft, rockGeometry } from "./craftMesh.ts";
 import { markerPx, MIN_SHARE, orbitStyle } from "./marks.ts";
 import { tumbleOf, type Tumble } from "./rock.ts";
@@ -82,6 +83,7 @@ export class MapRenderer {
   private readonly grid = new THREE.Group();
   private readonly orbitGroup = new THREE.Group();
   private readonly dropLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GRID, transparent: true, opacity: 0.22 }));
+  private readonly commsLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false }));
   private readonly bodies = new Map<string, BodyObject>();
   private readonly entities = new Map<string, EntityObject>();
   private readonly orbits = new Map<string, OrbitObject>();
@@ -118,7 +120,7 @@ export class MapRenderer {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.setClearColor(BACKGROUND);
     this.camera.up.set(0, 0, 1);
-    this.world.add(new THREE.AmbientLight(0xffffff, 0.025), this.sunLight, this.sunLight.target, this.starLight, this.grid, this.orbitGroup, this.dropLines);
+    this.world.add(new THREE.AmbientLight(0xffffff, 0.025), this.sunLight, this.sunLight.target, this.starLight, this.grid, this.orbitGroup, this.dropLines, this.commsLines);
     this.detach = this.listen();
     const tick = (now: number) => {
       this.frame = requestAnimationFrame(tick);
@@ -168,6 +170,7 @@ export class MapRenderer {
     this.syncBodies(scene);
     this.syncOrbits(scene);
     this.syncEntities(scene);
+    this.syncCommsColors(scene);
     if (wanted && this.entities.has(wanted)) {
       this.flyTo(wanted);
     } else if (this.follow && this.flight) {
@@ -456,6 +459,38 @@ export class MapRenderer {
     this.dropLines.geometry = geometry;
   }
 
+  /** Two vertices per link, coloured by its strength; the positions follow in place(). */
+  private syncCommsColors(scene: MapScene): void {
+    const colors: number[] = [];
+    const color = new THREE.Color();
+    for (const link of scene.links) {
+      color.set(linkColor(link.strength));
+      colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(colors.length), 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    this.commsLines.geometry.dispose();
+    this.commsLines.geometry = geometry;
+    this.commsLines.visible = scene.links.length > 0;
+  }
+
+  private placeCommsLines(): void {
+    const links = this.scene?.links ?? [];
+    const attribute = this.commsLines.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+    if (!attribute || links.length === 0 || attribute.count !== links.length * 2) {
+      return;
+    }
+    links.forEach((link, i) => {
+      const from = this.drawnWorld(link.from);
+      const to = this.drawnWorld(link.to);
+      attribute.setXYZ(2 * i, from.x, from.y, from.z);
+      attribute.setXYZ(2 * i + 1, to.x, to.y, to.z);
+    });
+    attribute.needsUpdate = true;
+    this.commsLines.geometry.computeBoundingSphere();
+  }
+
   /** Moves every body, orbit and ship to where the current layout draws it. */
   private place(now: number): void {
     const layout = this.layout;
@@ -495,6 +530,7 @@ export class MapRenderer {
       }
     }
     this.syncDropLines();
+    this.placeCommsLines();
   }
 
   private draw(now: number): void {

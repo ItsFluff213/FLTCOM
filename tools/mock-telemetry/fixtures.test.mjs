@@ -22,7 +22,7 @@ describe("telemetry fixtures", () => {
   });
 
   it("hold the vessels the live lanes count", () => {
-    assert.equal(load("kerbin-small").vessels.length, 7);
+    assert.equal(load("kerbin-small").vessels.length, 10);
     assert.equal(load("fleet-200").vessels.length, 200);
     const lost = load("comms-lost").vessels.filter((vessel) => vessel.comms === "los");
     assert.deepEqual(lost.map((vessel) => vessel.registryCode), ["FLT-1108-PRB"]);

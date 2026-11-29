@@ -14,7 +14,18 @@ namespace FLTCOM.Core.Propulsion
     /// </summary>
     public static class FlowSimulator
     {
-        public static IReadOnlyList<StageDeltaV> Estimate(FlowVessel vessel)
+        /// <summary>Per stage, from the top: the stage's first thrust, its delta-v and burn time summed.</summary>
+        public static IReadOnlyList<StageDeltaV> Estimate(FlowVessel vessel) => Stages(Simulate(vessel));
+
+        /// <summary>
+        /// Every stretch of constant thrust in firing order, one per engine set: a stage whose boosters run dry before its
+        /// core is two segments, the second with the core's thrust alone. What the braking plans on.
+        /// </summary>
+        public static IReadOnlyList<StageDeltaV> Segments(FlowVessel vessel) =>
+            Simulate(vessel).Where(s => s.DeltaV > 0 && s.Thrust > 0).OrderBy(s => s.StartTime)
+                .Select(s => new StageDeltaV(s.KSPStage, s.StartMass, s.EndMass, s.Thrust, s.DeltaV, s.DeltaTime)).ToList();
+
+        private static List<FuelStats> Simulate(FlowVessel vessel)
         {
             var resourceIds = new Dictionary<string, int>(StringComparer.Ordinal);
             int IdOf(string name)
@@ -60,7 +71,7 @@ namespace FLTCOM.Core.Propulsion
 
                 var simulation = new FuelFlowSimulation();
                 simulation.Run(sim);
-                return Stages(simulation.Segments);
+                return simulation.Segments.ToList();
             }
             finally
             {
@@ -114,6 +125,8 @@ namespace FLTCOM.Core.Propulsion
             {
                 SimModuleDecouple decouple = SimModuleDecouple.Borrow(sp);
                 decouple.IsOmniDecoupler = part.IsOmniDecoupler;
+                // KSP's ModuleDecouplerBase.staged defaults to true and is never saved, so every decoupler is staged
+                decouple.Staged = true;
                 sp.Modules.Add(decouple);
                 if (part.DecouplesId.HasValue)
                 {
@@ -135,7 +148,8 @@ namespace FLTCOM.Core.Propulsion
             double flow = data.IspVacuum > 0 ? data.MaxThrust / (data.IspVacuum * data.G) : 0;
             double minFlow = data.IspVacuum > 0 ? data.MinThrust / (data.IspVacuum * data.G) : 0;
             engine.IsEnabled = true;
-            engine.IsOperational = part.InverseStage >= part.Vessel.CurrentStage;
+            engine.IsOperational = data.Fires && part.InverseStage >= part.Vessel.CurrentStage;
+            engine.IsShutdown = !data.Fires;
             engine.ThrottleLocked = data.ThrottleLocked;
             engine.MaxThrust = (float)data.MaxThrust;
             engine.MinThrust = (float)data.MinThrust;
@@ -148,7 +162,7 @@ namespace FLTCOM.Core.Propulsion
             engine.FlowMultiplier = 1;
             engine.MultFlow = 1;
             engine.MultIsp = 1;
-            engine.ThrottleLimiter = 100;
+            engine.ThrottleLimiter = (float)(100 * data.ThrustLimit);
             engine.ThrottleResponseRate = -1;
             engine.ThrottleIgniteLevelMult = 1;
             engine.ThrottleStartupMult = 1;
@@ -165,7 +179,7 @@ namespace FLTCOM.Core.Propulsion
             {
                 Constant(curve, 0);
             }
-            Constant(engine.AtmosphereCurve, data.IspVacuum);
+            Constant(engine.AtmosphereCurve, data.IspAtBody);
             foreach (FlowPropellant p in data.Propellants)
             {
                 engine.Propellants.Add(new SimPropellant(idOf(p.Resource), p.IgnoreForIsp, p.Ratio, (SimFlowMode)p.FlowMode, densities.TryGetValue(p.Resource, out double density) ? density : 0));

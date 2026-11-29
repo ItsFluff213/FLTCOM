@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Tracked } from "../lib/acks.ts";
   import { holdToConfirm } from "../lib/hold.ts";
-  import { approveBlocked, finalOrbit, marginText } from "../lib/missions.ts";
+  import { approveBlocked, canOverride, finalOrbit, marginText } from "../lib/missions.ts";
   import { stageRows } from "../lib/stages.ts";
   import Dossier from "../hud/Dossier.svelte";
   import type { Body, BriefingMessage, CraftLayout, Vessel } from "../protocol.gen.ts";
@@ -9,6 +9,9 @@
   import ManeuverPreview from "./ManeuverPreview.svelte";
   import Porkchop from "./Porkchop.svelte";
   import Timeline from "./Timeline.svelte";
+  import { duration } from "../lib/kerbinTime.ts";
+  import { daylightAt } from "./daylight.ts";
+  import { flatSpotText, isSteep, roomText, slopeText, touchdownOf } from "./surfaceMap.ts";
 
   interface Props {
     briefing: BriefingMessage;
@@ -20,11 +23,16 @@
     onapprove: (codename: string) => void;
     onscrub: () => void;
     onpin: (stage: number | null) => void;
+    onoverride: () => void;
+    /** Brief again on the flat spot the site check found. */
+    onflatspot?: () => void;
+    /** Brief again on the spot the player picked, where FLTCOM aimed at the flat spot instead. */
+    onexactspot?: () => void;
     vesselName?: (id: number) => string;
     approveAck?: Tracked | null;
   }
 
-  let { briefing, vessel, bodies, layout, ut, selectedStage = $bindable(null), onapprove, onscrub, onpin, vesselName = (id: number) => `VESSEL ${id}`, approveAck = null }: Props = $props();
+  let { briefing, vessel, bodies, layout, ut, selectedStage = $bindable(null), onapprove, onscrub, onpin, onoverride, onflatspot, onexactspot, vesselName = (id: number) => `VESSEL ${id}`, approveAck = null }: Props = $props();
 
   const ships = $derived(
     briefing.groupId === null
@@ -52,6 +60,12 @@
   const nameOf = (id: number) => briefing.deployment?.payloads.find((payload) => payload.id === id)?.name ?? vesselName(id);
   const deployment = $derived(briefing.deployment);
   const deg = (radians: number) => ((radians * 180) / Math.PI).toFixed(2);
+  /** Day or night where and when the landing touches down, on the body the vessel orbits. */
+  const touchdownLight = $derived.by(() => {
+    const touchdown = touchdownOf(briefing);
+    const home = vessel?.location.kind === "orbit" ? vessel.location.orbit.referenceBody : null;
+    return touchdown && home ? daylightAt([...bodies.values()], home, touchdown, touchdown.ut - ut) : null;
+  });
   const autoActions = $derived([...new Set(briefing.autoActions.map((action) => (ships.length > 0 ? `${vesselName(action.vesselId)}: ${action.text}` : action.text)))]);
   let lastPin = selectedStage;
   $effect(() => {
@@ -113,6 +127,19 @@
           <dt>AVAILABLE</dt><dd data-available>{Math.round(briefing.availableDeltaV)} m/s</dd>
           <dt>MARGIN</dt><dd data-margin class:red={briefing.margin !== null && briefing.margin < 0}>{margin}</dd>
         </dl>
+        {#if briefing.approach}
+          {@const approach = briefing.approach}
+          <h3>DIRECT LANDING</h3>
+          <dl class="budget" data-approach>
+            <dt>ARRIVES AT</dt><dd data-approach-speed>{Math.round(approach.arrivalSpeed)} m/s</dd>
+            <dt>DIRECT</dt><dd data-approach-direct>{Math.round(approach.deltaV)} m/s</dd>
+            <dt>ORBIT FIRST</dt><dd data-approach-capture>{approach.captureDeltaV === null ? "NOT PLANNED" : `${Math.round(approach.captureDeltaV)} m/s`}</dd>
+            {#if approach.captureDeltaV !== null}
+              {@const orbitFirst = approach.captureDeltaV < approach.deltaV}
+              <dt>{orbitFirst ? "ORBIT FIRST SAVES" : "DIRECT SAVES"}</dt><dd data-approach-saves class:amber={orbitFirst}>{Math.round(Math.abs(approach.captureDeltaV - approach.deltaV))} m/s</dd>
+            {/if}
+          </dl>
+        {/if}
         {#if briefing.stages.length > 0}
           <table class="stages">
             <thead><tr><th>STAGE</th><th>Δv</th><th>ASSIGNED</th><th>TWR</th><th>BURN</th></tr></thead>
@@ -177,6 +204,37 @@
             <li>{text.toUpperCase()}</li>
           {/each}
         </ul>
+        {#if briefing.siteCheck || touchdownLight}
+          {@const site = briefing.siteCheck}
+          {@const steep = site !== null && isSteep(site)}
+          {@const aimed = site?.aimedAtFlatSpot === true}
+          <h3>LANDING SITE</h3>
+          <dl class="budget" data-site-check={site ? "" : undefined} data-steep={steep ? "" : undefined}>
+            {#if touchdownLight}
+              <dt>TOUCHDOWN</dt>
+              <dd data-site-light={touchdownLight.day ? "day" : "night"}>
+                {touchdownLight.day ? "DAY" : "NIGHT"}{touchdownLight.change === null ? "" : ` · ${touchdownLight.day ? "SUNSET" : "SUNRISE"} ${duration(touchdownLight.change)} LATER`}
+              </dd>
+            {/if}
+            {#if site}
+              <dt>SLOPE</dt><dd class:amber={steep} data-site-slope>{slopeText(site.slope)}{steep ? ` · OVER ${slopeText(site.limit)}` : " · FLAT"}</dd>
+              <dt>CHECKED</dt><dd>{Math.round(site.footprint)} m ROUND THE TARGET</dd>
+              {#if !steep}<dt>ROOM</dt><dd data-site-room>{roomText(site.room, site.area)}</dd>{/if}
+              {#if steep || site.flatSpot}
+                <dt>{aimed ? "AIMED AT" : "FLAT SPOT"}</dt><dd class:amber={!site.flatSpot} data-site-flat data-site-aimed={aimed ? "" : undefined}>{aimed ? "FLAT SPOT " : ""}{site.flatSpot ? `${flatSpotText(site.flatSpot)} · ${slopeText(site.flatSpot.slope)} · ${roomText(site.flatSpot.room, site.flatSpot.area)}` : `NONE WITHIN ${(site.searchRadius / 1000).toFixed(0)} KM`}</dd>
+              {/if}
+            {/if}
+          </dl>
+          {#if site}
+            <p class="site-note" data-site-reason>{site.reason.toUpperCase()}</p>
+            <p class="site-note dim" data-site-rule>PICK RULE: {site.rule.toUpperCase()}</p>
+          {/if}
+          {#if aimed && onexactspot}
+            <button type="button" class="use-flat ctl" title="Brief the landing again on the spot you picked, steep as it is" data-use-exact-spot onclick={onexactspot}>LAND ON PICKED SPOT ANYWAY</button>
+          {:else if site?.flatSpot && onflatspot}
+            <button type="button" class="use-flat ctl" title="Move the target to the spot the surface analyser picked and brief again" data-use-flat-spot onclick={onflatspot}>USE PICKED SPOT AND BRIEF AGAIN</button>
+          {/if}
+        {/if}
         <h3>CONTINGENCIES</h3>
         <Contingencies notes={briefing.contingencies} />
         {#if briefing.burns.some((burn) => burn.vesselId === vessel?.id)}
@@ -199,6 +257,17 @@
         {approveAck?.status === "pending" ? "UPLINKING..." : approveAck?.status === "ok" ? "APPROVED" : "HOLD TO APPROVE"}
       </button>
       <button type="button" class="scrub ctl hold" title="Hold to scrub: mouse, Enter or Space" data-scrub use:holdToConfirm={{ onconfirm: onscrub }}>HOLD TO SCRUB</button>
+      {#if canOverride(briefing)}
+        <button
+          type="button"
+          class="override ctl hold"
+          title="Hold to brief again with the red contingencies as amber and no crash alarms: mouse, Enter or Space"
+          data-override
+          use:holdToConfirm={{ onconfirm: onoverride }}
+        >
+          HOLD TO OVERRIDE SAFETY
+        </button>
+      {/if}
     </footer>
     {#if approveAck?.status === "refused"}
       <p class="refusal" role="status" data-refusal="approve">{approveAck.reason}</p>
@@ -335,6 +404,31 @@
     color: #ffd84a;
   }
 
+  .site-note {
+    margin: 0.25rem 0 0;
+    font-size: 0.75rem;
+  }
+
+  .site-note.dim {
+    color: var(--dim);
+    font-size: 0.7rem;
+  }
+
+  .use-flat {
+    margin-top: 0.4rem;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid #ffd84a;
+    color: #ffd84a;
+    background: transparent;
+    letter-spacing: 0.16em;
+    cursor: pointer;
+  }
+
+  .use-flat:hover,
+  .use-flat:focus-visible {
+    background: color-mix(in srgb, #ffd84a 18%, transparent);
+  }
+
   footer {
     display: flex;
     flex-wrap: wrap;
@@ -358,6 +452,11 @@
 
   .scrub {
     color: var(--alert);
+  }
+
+  .override {
+    color: var(--role-planned);
+    border-style: dashed;
   }
 
   .approve:disabled {

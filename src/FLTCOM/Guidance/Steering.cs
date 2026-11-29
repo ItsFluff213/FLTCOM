@@ -1,4 +1,5 @@
 using System.Linq;
+using FLTCOM.Core.Landing;
 using UnityEngine;
 
 namespace FLTCOM.Guidance
@@ -14,6 +15,33 @@ namespace FLTCOM.Guidance
 
         public static void HoldRotation(Vessel vessel, Quaternion rotation)
         {
+            StabilityAssist(vessel);
+            vessel.Autopilot.SAS.LockRotation(rotation);
+        }
+
+        /// <summary>
+        /// Holds a direction that moves under way, unless stock SAS is braking a turn: a new lock then would undo the
+        /// braking (see <see cref="AttitudeSlew"/>), so SAS is left to stop the turn first.
+        /// </summary>
+        public static void Track(Vessel vessel, Vector3d direction)
+        {
+            if (Braking(vessel))
+            {
+                StabilityAssist(vessel);
+                return;
+            }
+            Hold(vessel, direction);
+        }
+
+        public static bool Braking(Vessel vessel)
+        {
+            Vector3 w = vessel.angularVelocity;
+            return AttitudeSlew.SasBraking(w.x, w.y, w.z);
+        }
+
+        /// <summary>Stock SAS on in stability assist, keeping whatever it holds now.</summary>
+        public static void StabilityAssist(Vessel vessel)
+        {
             if (!vessel.ActionGroups[KSPActionGroup.SAS])
             {
                 vessel.ActionGroups.SetGroup(KSPActionGroup.SAS, true);
@@ -23,7 +51,6 @@ namespace FLTCOM.Guidance
             {
                 vessel.Autopilot.SetMode(VesselAutopilot.AutopilotMode.StabilityAssist);
             }
-            vessel.Autopilot.SAS.LockRotation(rotation);
         }
 
         /// <summary>

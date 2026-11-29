@@ -49,7 +49,7 @@ namespace FLTCOM.Ui
             {
                 return;
             }
-            _button = ApplicationLauncher.Instance.AddModApplication(Click, Click, null, null, null, null, Scenes, Icon());
+            _button = ApplicationLauncher.Instance.AddModApplication(Click, Click, null, null, null, null, Scenes, GameDatabase.Instance.GetTexture("FLTCOM/Icons/toolbar", false) ?? Icon());
         }
 
         private void Click()
@@ -66,6 +66,7 @@ namespace FLTCOM.Ui
             }
         }
 
+        /// <summary>A drawn reticle, for an install that lost Icons/toolbar.png.</summary>
         private static Texture2D Icon()
         {
             const int size = 38;

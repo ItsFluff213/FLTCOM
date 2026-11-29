@@ -1,16 +1,22 @@
 <script lang="ts">
   import { artUrl } from "../lib/connection.ts";
-  import type { Body, SurfaceMarker } from "../protocol.gen.ts";
-  import { formatSpot, fromPoint, markersOn, pickMarker, pickedSpot, toPoint, type LandingPick, type MapMarker } from "./surfaceMap.ts";
+  import type { Body, Orbit, SiteCheck, SurfaceMarker } from "../protocol.gen.ts";
+  import { MOON_PATH, moonSpot, nightOutline, subsolarPoint, sunElevation } from "./daylight.ts";
+  import { checkFor, flatSpotPick, flatSpotText, formatSpot, fromPoint, groundTrack, isSteep, markersOn, pickMarker, pickedSpot, slopeText, toPoint, type LandingPick, type MapMarker } from "./surfaceMap.ts";
 
   interface Props {
     body: Body;
+    /** Every body of the snapshot, for where the sun stands over this one. */
+    bodies: readonly Body[];
     markers: readonly SurfaceMarker[];
     pick: LandingPick;
     onpick: (pick: LandingPick) => void;
+    orbit?: Orbit | null;
+    /** The ground check from the last landing briefing; shown while the pick is still on the checked spot. */
+    check?: SiteCheck | null;
   }
 
-  let { body, markers, pick, onpick }: Props = $props();
+  let { body, bodies, markers, pick, onpick, orbit = null, check = null }: Props = $props();
 
   const KIND_LABEL: Record<SurfaceMarker["kind"], string> = {
     site: "KSC SITE",
@@ -28,8 +34,25 @@
 
   const shown = $derived(markersOn(markers, body.name));
   const kinds = $derived([...new Set(shown.map((marker) => marker.kind))]);
+  const track = $derived(orbit && orbit.referenceBody === body.name ? groundTrack(orbit, body) : null);
   const spot = $derived(pickedSpot(pick));
   const spotPoint = $derived(spot ? toPoint(spot.latitudeDeg, spot.longitudeDeg) : null);
+  const site = $derived(checkFor(pick, check));
+  const steep = $derived(site !== null && isSteep(site));
+  const flat = $derived(site?.flatSpot ?? null);
+  const flatPoint = $derived(flat ? toPoint(flat.latitude * (180 / Math.PI), flat.longitude * (180 / Math.PI)) : null);
+  const sun = $derived(subsolarPoint(bodies, body.name));
+  const night = $derived(sun ? nightOutline(sun) : null);
+  /** The moon icon keeps clear of everything drawn on the map; distances are in map heights, so x counts double. */
+  const moon = $derived.by(() => {
+    if (!sun) {
+      return null;
+    }
+    const taken = [track?.now, track?.impact, spotPoint, flatPoint, ...shown.map((marker) => toPoint(marker.latitudeDeg, marker.longitudeDeg))];
+    const avoid = taken.filter((point) => point != null).map((point) => ({ x: point.x * 2, y: point.y }));
+    return moonSpot(sun, { x0: 0, y0: 0, x1: 1, y1: 1 }, (point) => ({ x: point.x * 2, y: point.y }), { x0: 0.08, y0: 0.08, x1: 1.92, y1: 0.92 }, avoid, 0.09);
+  });
+  const svgPoints = (points: readonly { x: number; y: number }[]) => points.map((point) => `${point.x * 360},${point.y * 180}`).join(" ");
   const texture = $derived(body.texture && !imageFailed ? artUrl(body.texture, location) : null);
   $effect(() => {
     void body.texture;
@@ -63,21 +86,41 @@
       {:else}
         CLICK THE MAP TO PICK THE LANDING SPOT
       {/if}
+      {#if site}
+        · SLOPE <strong class:steep data-surface-slope={slopeText(site.slope)} data-steep={steep ? "" : undefined}>{slopeText(site.slope)}</strong>{steep ? ` OVER ${slopeText(site.limit)}` : ""}
+        {#if steep && !flat}<span class="steep" data-surface-no-flat>· NOTHING FLAT WITHIN {(site.searchRadius / 1000).toFixed(0)} KM</span>{/if}
+      {/if}
     </p>
+    {#if flat && !site?.aimedAtFlatSpot}
+      <button type="button" class="use-flat ctl" title="Pick the flat ground the briefing found, then brief again" data-surface-use-flat onclick={() => onpick(flatSpotPick(flat))}>
+        USE FLAT SPOT · {flatSpotText(flat)} · {slopeText(flat.slope)}
+      </button>
+    {/if}
   </header>
   <div class="fit">
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="map" style:--body-color={body.color} onclick={clickMap} onmousemove={moveOnMap} onmouseleave={() => (cursor = null)} data-surface-canvas>
+    <div class="map" style:--body-color={body.color} onclick={clickMap} onmousemove={moveOnMap} onmouseleave={() => (cursor = null)} data-surface-canvas data-subsolar={sun ? `${sun.latitudeDeg.toFixed(2)},${sun.longitudeDeg.toFixed(2)}` : undefined}>
       {#if texture}
         <img src={texture} alt="" draggable="false" crossorigin="anonymous" onerror={() => (imageFailed = true)} />
       {/if}
       <svg viewBox="0 0 360 180" preserveAspectRatio="none" aria-hidden="true">
+        {#if night}
+          <polygon class="night" points={svgPoints(night.area)} data-surface-night />
+        {/if}
         {#each LATITUDES as latitude (latitude)}
           <line class:equator={latitude === 0} x1="0" x2="360" y1={90 - latitude} y2={90 - latitude} />
         {/each}
         {#each LONGITUDES as longitude (longitude)}
           <line class:equator={longitude === 0} x1={longitude + 180} x2={longitude + 180} y1="0" y2="180" />
         {/each}
+        {#if night}
+          <polyline class="terminator" points={svgPoints(night.edge)} data-surface-terminator />
+        {/if}
+        {#if track}
+          {#each track.lines as line, index (index)}
+            <polyline class="track" points={line.map((point) => `${point.x * 360},${point.y * 180}`).join(" ")} />
+          {/each}
+        {/if}
       </svg>
       {#each LATITUDES as latitude (latitude)}
         <span class="tick lat" style:top="{((90 - latitude) / 180) * 100}%">{latitude === 0 ? "0" : `${Math.abs(latitude)}${latitude < 0 ? "S" : "N"}`}</span>
@@ -85,10 +128,22 @@
       {#each LONGITUDES as longitude (longitude)}
         <span class="tick lon" style:left="{((longitude + 180) / 360) * 100}%">{longitude === 0 ? "0" : `${Math.abs(longitude)}${longitude < 0 ? "W" : "E"}`}</span>
       {/each}
+      {#if moon}
+        <span class="moon" style={at(moon)} title="Night side" data-surface-moon><svg viewBox="0 0 12 12" aria-hidden="true"><path d={MOON_PATH} /></svg></span>
+      {/if}
+      {#if track}
+        <span class="craft" style={at(track.now)} data-surface-craft></span>
+        {#if track.impact}
+          <span class="impact" style={at(track.impact)} data-surface-impact>✕</span>
+        {/if}
+      {/if}
       {#if spotPoint}
         <div class="cross" style={at(spotPoint)} data-surface-crosshair>
           <span class="h"></span><span class="v"></span>
         </div>
+      {/if}
+      {#if flatPoint}
+        <span class="flat-spot" style={at(flatPoint)} title="Flat spot" data-surface-flat-spot></span>
       {/if}
       {#each shown as marker (marker.id)}
         <button
@@ -121,11 +176,17 @@
       {#each kinds as kind (kind)}
         <li><span class="marker {kind} key"></span>{KIND_LABEL[kind]}</li>
       {/each}
-      {#if kinds.length === 0}
+      {#if track}
+        <li data-surface-track><span class="track-key"></span>ORBIT TRACK{track.impact ? " · ✕ IMPACT" : ""}</li>
+      {/if}
+      {#if night}
+        <li data-surface-night-key><svg class="moon-key" viewBox="0 0 12 12" aria-hidden="true"><path d={MOON_PATH} /></svg>NIGHT NOW</li>
+      {/if}
+      {#if kinds.length === 0 && !track}
         <li class="none">NO MARKERS ON {body.name.toUpperCase()}</li>
       {/if}
     </ul>
-    <span class="cursor" data-surface-cursor>{cursor ? formatSpot(cursor.latitudeDeg, cursor.longitudeDeg) : ""}</span>
+    <span class="cursor" data-surface-cursor>{cursor ? `${formatSpot(cursor.latitudeDeg, cursor.longitudeDeg)}${sun ? (sunElevation(sun, cursor) > 0 ? " · DAY" : " · NIGHT") : ""}` : ""}</span>
   </footer>
 </section>
 
@@ -170,6 +231,35 @@
     font-weight: normal;
   }
 
+  .target .steep {
+    color: #ffd84a;
+  }
+
+  .use-flat {
+    padding: 0.2rem 0.6rem;
+    border: 1px solid #ffd84a;
+    color: #ffd84a;
+    background: transparent;
+    font: 0.68rem var(--font-ui);
+    letter-spacing: 0.16em;
+    cursor: pointer;
+  }
+
+  .use-flat:hover,
+  .use-flat:focus-visible {
+    background: color-mix(in srgb, #ffd84a 18%, transparent);
+  }
+
+  .flat-spot {
+    position: absolute;
+    width: 0.8rem;
+    height: 0.8rem;
+    margin: -0.4rem 0 0 -0.4rem;
+    border: 2px dashed #ffd84a;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+
   .fit {
     flex: 1;
     min-height: 0;
@@ -208,6 +298,83 @@
     stroke-opacity: 0.18;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
+  }
+
+  polygon.night {
+    fill: rgb(2 4 14);
+    fill-opacity: 0.5;
+  }
+
+  polyline.terminator {
+    fill: none;
+    stroke: var(--fg);
+    stroke-width: 1;
+    stroke-opacity: 0.7;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .moon {
+    position: absolute;
+    width: 0.9rem;
+    height: 0.9rem;
+    transform: translate(-50%, -50%);
+    color: var(--fg);
+    opacity: 0.85;
+    filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.8));
+    pointer-events: none;
+  }
+
+  .moon svg,
+  .moon-key {
+    position: static;
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+
+  .moon-key {
+    width: 0.7rem;
+    height: 0.7rem;
+    color: var(--fg);
+  }
+
+  polyline.track {
+    fill: none;
+    stroke: var(--role-selected);
+    stroke-width: 1.5;
+    stroke-opacity: 0.85;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .craft {
+    position: absolute;
+    width: 0.55rem;
+    height: 0.55rem;
+    margin: -0.275rem 0 0 -0.275rem;
+    border-radius: 50%;
+    background: var(--role-selected);
+    box-shadow: 0 0 6px var(--role-selected);
+    pointer-events: none;
+  }
+
+  .impact {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    color: #ff5a4a;
+    font-size: 0.9rem;
+    font-weight: bold;
+    text-shadow: 0 0 4px #000;
+    pointer-events: none;
+  }
+
+  .track-key {
+    display: inline-block;
+    width: 1rem;
+    height: 2px;
+    margin-right: 0.35rem;
+    vertical-align: middle;
+    background: var(--role-selected);
   }
 
   line.equator {

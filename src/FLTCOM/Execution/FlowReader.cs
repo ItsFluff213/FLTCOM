@@ -7,14 +7,18 @@ namespace FLTCOM.Execution
     /// <summary>Reads a vessel into the fuel flow simulation's model, from live parts when loaded and from the save otherwise.</summary>
     internal static class FlowReader
     {
-        public static FlowVessel Read(global::Vessel vessel) => vessel.loaded ? FromLoaded(vessel) : FromSaved(vessel.protoVessel);
+        /// <param name="atmospheres">Air pressure where the engines will burn, for their Isp; zero for vacuum.</param>
+        public static FlowVessel Read(global::Vessel vessel, double atmospheres = 0) => vessel.loaded ? FromLoaded(vessel, atmospheres) : FromSaved(vessel.protoVessel, atmospheres);
 
-        private static FlowVessel FromLoaded(global::Vessel vessel)
+        private static FlowVessel FromLoaded(global::Vessel vessel, double atmospheres)
         {
             var parts = new List<FlowPart>();
             foreach (Part p in vessel.parts)
             {
-                FlowPart part = Make(p.persistentId, p.partInfo.name, p.inverseStage, p.mass, p.Resources.Cast<global::PartResource>().Select(r => (r.resourceName, r.amount, r.maxAmount, (double)r.info.density, r.flowState)), p.partInfo.partPrefab);
+                ModuleEngines? live = p.FindModulesImplementing<ModuleEngines>().FirstOrDefault();
+                // An engine fires when it burns now or a staging still to come lights it; one shut down, or staged and gone out, does not
+                var setting = live == null ? Throttled.Full : new Throttled(live.thrustPercentage / 100, live.EngineIgnited || p.inverseStage < vessel.currentStage);
+                FlowPart part = Make(p.persistentId, p.partInfo.name, p.inverseStage, p.mass, p.Resources.Cast<global::PartResource>().Select(r => (r.resourceName, r.amount, r.maxAmount, (double)r.info.density, r.flowState)), p.partInfo.partPrefab, setting, atmospheres);
                 part.IsRoot = p.parent == null;
                 if (p.parent != null)
                 {
@@ -32,13 +36,13 @@ namespace FLTCOM.Execution
             return new FlowVessel(System.Math.Max(0, vessel.currentStage), parts);
         }
 
-        private static FlowVessel FromSaved(ProtoVessel proto)
+        private static FlowVessel FromSaved(ProtoVessel proto, double atmospheres)
         {
             List<ProtoPartSnapshot> saved = proto.protoPartSnapshots;
             var parts = new List<FlowPart>(saved.Count);
             foreach (ProtoPartSnapshot p in saved)
             {
-                parts.Add(Make(p.persistentId, p.partInfo.name, p.inverseStageIndex, p.mass, p.resources.Select(r => (r.resourceName, r.amount, r.maxAmount, (double)(r.definition?.density ?? 0), r.flowState)), p.partInfo.partPrefab));
+                parts.Add(Make(p.persistentId, p.partInfo.name, p.inverseStageIndex, p.mass, p.resources.Select(r => (r.resourceName, r.amount, r.maxAmount, (double)(r.definition?.density ?? 0), r.flowState)), p.partInfo.partPrefab, Saved(p, proto.stage), atmospheres));
             }
 
             var neighbours = new List<int>[saved.Count];
@@ -151,7 +155,36 @@ namespace FLTCOM.Execution
             return target >= 0 && target < parts.Count ? parts[target].Id : (uint?)null;
         }
 
-        private static FlowPart Make(uint id, string name, int inverseStage, double mass, IEnumerable<(string Name, double Amount, double Max, double Density, bool Flowing)> held, Part prefab)
+        /// <summary>An engine's thrust limiter, 0 to 1, and whether it will fire.</summary>
+        private readonly struct Throttled
+        {
+            public static readonly Throttled Full = new Throttled(1, true);
+
+            public Throttled(double limit, bool fires)
+            {
+                Limit = limit;
+                Fires = fires;
+            }
+
+            public double Limit { get; }
+
+            public bool Fires { get; }
+        }
+
+        /// <summary>The limiter and ignition the save holds for a part's engine; full and firing when it holds none.</summary>
+        private static Throttled Saved(ProtoPartSnapshot part, int currentStage)
+        {
+            ProtoPartModuleSnapshot? module = part.modules.FirstOrDefault(m => m.moduleRef is ModuleEngines || m.moduleName == "ModuleEngines" || m.moduleName == "ModuleEnginesFX");
+            if (module?.moduleValues == null)
+            {
+                return Throttled.Full;
+            }
+            double limit = float.TryParse(module.moduleValues.GetValue("thrustPercentage"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float percent) ? percent / 100 : 1;
+            bool ignited = !bool.TryParse(module.moduleValues.GetValue("EngineIgnited"), out bool lit) || lit;
+            return new Throttled(limit, ignited || part.inverseStageIndex < currentStage);
+        }
+
+        private static FlowPart Make(uint id, string name, int inverseStage, double mass, IEnumerable<(string Name, double Amount, double Max, double Density, bool Flowing)> held, Part prefab, Throttled setting, double atmospheres)
         {
             double dry = mass;
             var resources = new List<FlowResource>();
@@ -185,7 +218,10 @@ namespace FLTCOM.Execution
                     engine.atmosphereCurve.Evaluate(0),
                     engine.g,
                     engine.throttleLocked,
-                    engine.propellants.Select(p => new FlowPropellant(p.name, p.ratio, p.ignoreForIsp, (int)p.GetFlowMode())).ToList());
+                    engine.propellants.Select(p => new FlowPropellant(p.name, p.ratio, p.ignoreForIsp, (int)p.GetFlowMode())).ToList(),
+                    setting.Limit,
+                    setting.Fires,
+                    engine.atmosphereCurve.Evaluate((float)atmospheres));
             }
             return part;
         }

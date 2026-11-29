@@ -22,6 +22,7 @@ namespace FLTCOM.Snapshot
         private readonly Dictionary<uint, (CommsState State, double? Strength)> _lastComms = new Dictionary<uint, (CommsState, double?)>();
         private readonly CommsFilter _commsFilter = new CommsFilter();
         private readonly MarkerFeed _markerFeed = new MarkerFeed();
+        private readonly CommsNetworkReader _network = new CommsNetworkReader();
         private static readonly Dictionary<string, (int Capacity, int? MinimumCrew)> PrefabCrews = new Dictionary<string, (int, int?)>();
         private uint _seq;
 
@@ -34,7 +35,8 @@ namespace FLTCOM.Snapshot
 
         public BodyTextures Textures { get; } = new BodyTextures();
 
-        public (Fleet Fleet, List<CraftLayout> Changed, List<uint> Gone) Read()
+        /// <param name="scanSat">Whether SCANsat is installed and readable, passed through to the display.</param>
+        public (Fleet Fleet, List<CraftLayout> Changed, List<uint> Gone) Read(bool scanSat)
         {
             double ut = Planetarium.GetUniversalTime();
             string agency = FleetScenario.Agency;
@@ -82,7 +84,13 @@ namespace FLTCOM.Snapshot
             }
             global::Vessel? active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
             List<SurfaceMarker> markers = SurfaceMarkers.Collect(FlightGlobals.GetHomeBodyName(), Waypoints(), grounded);
-            var fleet = new Fleet(++_seq, ut, TimeWarp.CurrentRate, active != null ? active.persistentId : (uint?)null, BodyReader.ReadAll(ut, Textures), vessels, _markerFeed.Next(markers));
+            bool anyLinked = false;
+            foreach (var comms in _lastComms.Values)
+            {
+                anyLinked |= comms.State == CommsState.Link;
+            }
+            CommsNetwork? network = _network.Read(anyLinked);
+            var fleet = new Fleet(++_seq, ut, TimeWarp.CurrentRate, active != null ? active.persistentId : (uint?)null, BodyReader.ReadAll(ut, Textures), vessels, _markerFeed.Next(markers), network, scanSat);
             return (fleet, changed, gone);
         }
 
@@ -104,7 +112,8 @@ namespace FLTCOM.Snapshot
             }
             foreach (FinePrint.Waypoint waypoint in manager.Waypoints)
             {
-                if (waypoint == null || string.IsNullOrEmpty(waypoint.celestialName))
+                // A touchdown waypoint follows the landing prediction; as a marker it would only churn the feed.
+                if (waypoint == null || string.IsNullOrEmpty(waypoint.celestialName) || (waypoint.isCustom && LandingWaypointPlan.IsTouchdownName(waypoint.name)))
                 {
                     continue;
                 }

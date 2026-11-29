@@ -35,6 +35,12 @@ namespace FLTCOM.Core.Planning
             }
             contingencies.AddRange(transfer.Notes.Select(n => new Contingency(Severity.Amber, task.VesselId, n)));
             (List<PlannedBurn> burns, StageAllocation allocation) = BriefingBuilder.Time(task, transfer.Plan, everyOrbit: true);
+            CentralBody destination = task.System[change.Destination!].Body;
+            if (burns.Count > 0 && TransferPlanner.DirectEntry(destination, change.Target))
+            {
+                contingencies.Add(new Contingency(Severity.Red, task.VesselId, "direct entry: the pass dips to " + Briefing.F(change.Target / 1000, "0.0") + " km, into "
+                    + destination.Name + "'s air under " + Briefing.F(destination.AtmosphereHeight / 1000, "0.0") + " km; no capture burn"));
+            }
             double need = transfer.Plan.TotalDeltaV;
             double have = task.AvailableDeltaV;
             double margin = burns.Count == 0 ? double.PositiveInfinity : (have - need) / need;

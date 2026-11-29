@@ -295,7 +295,7 @@ namespace FLTCOM.Core.Execution
                 }
                 if (view.ActiveVesselId != current.VesselId)
                 {
-                    return new RunnerAction(RunnerActionKind.Background, flying, at, null);
+                    return view.Shared ? HoldShared(flying) : new RunnerAction(RunnerActionKind.Background, flying, at, null);
                 }
                 if (Answered(flying.Id, at, PromptKind.Fly) == true)
                 {
@@ -327,7 +327,7 @@ namespace FLTCOM.Core.Execution
             }
             if (op.IsGroup)
             {
-                return NextInGroup(op, index, burn, now, view, resumedMidBurn);
+                return view.Shared ? HoldShared(op) : NextInGroup(op, index, burn, now, view, resumedMidBurn);
             }
 
             if (view.ActiveVesselId != burn.VesselId)
@@ -345,7 +345,8 @@ namespace FLTCOM.Core.Execution
                         {
                             return new RunnerAction(RunnerActionKind.Switch, op, index, null);
                         }
-                        Ask(PromptKind.Switch, op, index, "switch to vessel " + burn.VesselId + " for \"" + burn.Label + "\"; the active vessel is not in a stable orbit", null);
+                        string why = view.Shared ? "on a server FLTCOM switches ships only when you say so" : "the active vessel is not in a stable orbit";
+                        Ask(PromptKind.Switch, op, index, "switch to vessel " + burn.VesselId + " for \"" + burn.Label + "\"; " + why, null);
                         return RunnerAction.Idle;
                     default:
                         return RunnerAction.Idle;
@@ -431,6 +432,14 @@ namespace FLTCOM.Core.Execution
             }
             Put(Step(op, StepEvent.Ignite), "burning \"" + burn.Label + "\"");
             return new RunnerAction(RunnerActionKind.Fly, Find(op.Id), index, null);
+        }
+
+        /// <summary>A group burns ships in the background, which a server would overwrite, so on a server it holds.</summary>
+        private RunnerAction HoldShared(Operation op)
+        {
+            ForgetWarp(op.Id);
+            Put(Step(op, StepEvent.Hold), "on a server FLTCOM flies only the ship you fly: group operations burn ships in the background, so this one holds until you play alone");
+            return RunnerAction.Idle;
         }
 
         /// <summary>Something unexpected happened to a group operation: stop warping it and ask again before the next warp.</summary>

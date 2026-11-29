@@ -7,7 +7,7 @@ namespace FLTCOM.Core.Protocol
 
     public static class ProtocolInfo
     {
-        public const int Version = 14;
+        public const int Version = 19;
         public const int MaxDepth = 64;
     }
 
@@ -18,7 +18,7 @@ namespace FLTCOM.Core.Protocol
         {
         }
 
-        public abstract T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups);
+        public abstract T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage);
 
         internal abstract void Write(JsonWriter w);
 
@@ -43,8 +43,12 @@ namespace FLTCOM.Core.Protocol
                     return Missions.Read(node, path);
                 case "groups":
                     return GroupRoster.Read(node, path);
+                case "relief":
+                    return ReliefTile.Read(node, path);
+                case "scanCoverage":
+                    return ScanCoverage.Read(node, path);
                 default:
-                    throw new ProtocolException(path + ".type: unknown value '" + tag + "', expected one of hello, fleet, layout, pong, bye, briefing, missions, groups");
+                    throw new ProtocolException(path + ".type: unknown value '" + tag + "', expected one of hello, fleet, layout, pong, bye, briefing, missions, groups, relief, scanCoverage");
             }
         }
     }
@@ -56,7 +60,7 @@ namespace FLTCOM.Core.Protocol
         {
         }
 
-        public abstract T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit);
+        public abstract T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest);
 
         internal abstract void Write(JsonWriter w);
 
@@ -81,8 +85,10 @@ namespace FLTCOM.Core.Protocol
                     return Answer.Read(node, path);
                 case "groupEdit":
                     return GroupEdit.Read(node, path);
+                case "surfaceRequest":
+                    return SurfaceRequest.Read(node, path);
                 default:
-                    throw new ProtocolException(path + ".type: unknown value '" + tag + "', expected one of hello, ping, brief, approve, scrub, resume, answer, groupEdit");
+                    throw new ProtocolException(path + ".type: unknown value '" + tag + "', expected one of hello, ping, brief, approve, scrub, resume, answer, groupEdit, surfaceRequest");
             }
         }
     }
@@ -108,7 +114,7 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Real time between fleet snapshots while a save is loaded. The display calls its fleet stale when several intervals pass without one. Unit: s.</summary>
         public double SnapshotInterval { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (hello ?? throw new ArgumentNullException(nameof(hello)))(this);
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (hello ?? throw new ArgumentNullException(nameof(hello)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -134,9 +140,9 @@ namespace FLTCOM.Core.Protocol
     /// <summary>A complete snapshot of the game at one universal time. The display replaces its state with each one; there are no deltas.</summary>
     public sealed class Fleet : ServerMessage
     {
-        private static readonly string[] Fields = { "protocolVersion", "type", "seq", "ut", "warpRate", "activeVesselId", "bodies", "vessels", "markers" };
+        private static readonly string[] Fields = { "protocolVersion", "type", "seq", "ut", "warpRate", "activeVesselId", "bodies", "vessels", "markers", "comms", "scanSat" };
 
-        public Fleet(uint seq, double ut, double warpRate, uint? activeVesselId, IReadOnlyList<Body> bodies, IReadOnlyList<Vessel> vessels, MarkerList? markers)
+        public Fleet(uint seq, double ut, double warpRate, uint? activeVesselId, IReadOnlyList<Body> bodies, IReadOnlyList<Vessel> vessels, MarkerList? markers, CommsNetwork? comms, bool scanSat)
         {
             Seq = seq;
             Ut = Require.Finite(ut, "ut");
@@ -145,6 +151,8 @@ namespace FLTCOM.Core.Protocol
             Bodies = Require.UniqueBy(Require.Items(bodies, "bodies"), item => item.Name, "bodies");
             Vessels = Require.UniqueBy(Require.Items(vessels, "vessels"), item => item.Id, "vessels");
             Markers = markers;
+            Comms = comms;
+            ScanSat = scanSat;
         }
 
         /// <summary>Counts up by one per snapshot for the life of the server.</summary>
@@ -166,7 +174,13 @@ namespace FLTCOM.Core.Protocol
         /// <summary>The game's own surface markers on every body. Sent when they change and again every few seconds; null in between, when the display keeps the last list it got.</summary>
         public MarkerList? Markers { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (fleet ?? throw new ArgumentNullException(nameof(fleet)))(this);
+        /// <summary>The links each vessel's signal takes home, and the ground stations they end at. Null when CommNet is off in the game's settings; the display then has no comms layer.</summary>
+        public CommsNetwork? Comms { get; }
+
+        /// <summary>True while SCANsat is installed and FLTCOM can read its maps. The display then masks surface relief with scanCoverage.</summary>
+        public bool ScanSat { get; }
+
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (fleet ?? throw new ArgumentNullException(nameof(fleet)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -180,6 +194,8 @@ namespace FLTCOM.Core.Protocol
             w.Name("bodies"); w.BeginArray(); foreach (Body item0 in Bodies) { item0.Write(w); } w.EndArray();
             w.Name("vessels"); w.BeginArray(); foreach (Vessel item0 in Vessels) { item0.Write(w); } w.EndArray();
             w.Name("markers"); if (Markers is null) { w.Null(); } else { Markers.Write(w); }
+            w.Name("comms"); if (Comms is null) { w.Null(); } else { Comms.Write(w); }
+            w.Name("scanSat"); w.Bool(ScanSat);
             w.EndObject();
         }
 
@@ -193,7 +209,9 @@ namespace FLTCOM.Core.Protocol
                 node.Field(path, "activeVesselId").Kind == JsonKind.Null ? null : (uint?)node.Field(path, "activeVesselId").AsUInt(path + ".activeVesselId"),
                 JsonNode.UniqueBy(node.Field(path, "bodies").AsArray(path + ".bodies", (n0, i0) => Body.Read(n0, path + ".bodies" + "[" + i0 + "]")), item => item.Name, path + ".bodies", "name"),
                 JsonNode.UniqueBy(node.Field(path, "vessels").AsArray(path + ".vessels", (n0, i0) => Vessel.Read(n0, path + ".vessels" + "[" + i0 + "]")), item => item.Id, path + ".vessels", "id"),
-                node.Field(path, "markers").Kind == JsonKind.Null ? null : MarkerList.Read(node.Field(path, "markers"), path + ".markers"));
+                node.Field(path, "markers").Kind == JsonKind.Null ? null : MarkerList.Read(node.Field(path, "markers"), path + ".markers"),
+                node.Field(path, "comms").Kind == JsonKind.Null ? null : CommsNetwork.Read(node.Field(path, "comms"), path + ".comms"),
+                node.Field(path, "scanSat").AsBool(path + ".scanSat"));
         }
     }
 
@@ -209,7 +227,7 @@ namespace FLTCOM.Core.Protocol
 
         public uint Nonce { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (pong ?? throw new ArgumentNullException(nameof(pong)))(this);
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (pong ?? throw new ArgumentNullException(nameof(pong)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -240,7 +258,7 @@ namespace FLTCOM.Core.Protocol
 
         public ByeReason Reason { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (bye ?? throw new ArgumentNullException(nameof(bye)))(this);
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (bye ?? throw new ArgumentNullException(nameof(bye)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -272,7 +290,7 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Client name, such as fltcom-display.</summary>
         public string Client { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (hello ?? throw new ArgumentNullException(nameof(hello)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (hello ?? throw new ArgumentNullException(nameof(hello)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -302,7 +320,7 @@ namespace FLTCOM.Core.Protocol
 
         public uint Nonce { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (ping ?? throw new ArgumentNullException(nameof(ping)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (ping ?? throw new ArgumentNullException(nameof(ping)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1062,7 +1080,7 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Server path of the simplified 3D model of this design, such as /art/craft/1a2b3c4d.json: a CraftModel document. Vessels built alike share one model. Null until exported.</summary>
         public string? Model { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (layout ?? throw new ArgumentNullException(nameof(layout)))(this);
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (layout ?? throw new ArgumentNullException(nameof(layout)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1276,7 +1294,7 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Stage that flies every burn; null picks automatically, lowest stage first.</summary>
         public int? PinnedStage { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (brief ?? throw new ArgumentNullException(nameof(brief)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (brief ?? throw new ArgumentNullException(nameof(brief)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1321,7 +1339,7 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Final codename, possibly edited after the briefing.</summary>
         public string Codename { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (approve ?? throw new ArgumentNullException(nameof(approve)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (approve ?? throw new ArgumentNullException(nameof(approve)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1354,7 +1372,7 @@ namespace FLTCOM.Core.Protocol
 
         public string OperationId { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (scrub ?? throw new ArgumentNullException(nameof(scrub)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (scrub ?? throw new ArgumentNullException(nameof(scrub)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1385,7 +1403,7 @@ namespace FLTCOM.Core.Protocol
 
         public string OperationId { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (resume ?? throw new ArgumentNullException(nameof(resume)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (resume ?? throw new ArgumentNullException(nameof(resume)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1419,7 +1437,7 @@ namespace FLTCOM.Core.Protocol
 
         public bool Accept { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (answer ?? throw new ArgumentNullException(nameof(answer)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (answer ?? throw new ArgumentNullException(nameof(answer)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1443,9 +1461,9 @@ namespace FLTCOM.Core.Protocol
     /// <summary>Answer to a brief request: the planned burns, the delta-v budget and the contingencies.</summary>
     public sealed class BriefingMessage : ServerMessage
     {
-        private static readonly string[] Fields = { "protocolVersion", "type", "requestId", "operationId", "codename", "vesselId", "groupId", "change", "description", "burns", "requiredDeltaV", "availableDeltaV", "margin", "stages", "contingencies", "canApprove", "error", "porkchop", "stagePlan", "autoActions", "deployment" };
+        private static readonly string[] Fields = { "protocolVersion", "type", "requestId", "operationId", "codename", "vesselId", "groupId", "change", "description", "burns", "requiredDeltaV", "availableDeltaV", "margin", "stages", "contingencies", "canApprove", "error", "porkchop", "stagePlan", "autoActions", "deployment", "siteCheck", "approach" };
 
-        public BriefingMessage(uint requestId, string? operationId, string codename, uint vesselId, string? groupId, OrbitChangeRequest change, string description, IReadOnlyList<BurnPlan> burns, double requiredDeltaV, double availableDeltaV, double? margin, IReadOnlyList<StageLine> stages, IReadOnlyList<ContingencyNote> contingencies, bool canApprove, string? error, PorkchopPlot? porkchop, IReadOnlyList<StagePlanLine> stagePlan, IReadOnlyList<AutoAction> autoActions, Deployment? deployment)
+        public BriefingMessage(uint requestId, string? operationId, string codename, uint vesselId, string? groupId, OrbitChangeRequest change, string description, IReadOnlyList<BurnPlan> burns, double requiredDeltaV, double availableDeltaV, double? margin, IReadOnlyList<StageLine> stages, IReadOnlyList<ContingencyNote> contingencies, bool canApprove, string? error, PorkchopPlot? porkchop, IReadOnlyList<StagePlanLine> stagePlan, IReadOnlyList<AutoAction> autoActions, Deployment? deployment, SiteCheck? siteCheck, DirectApproach? approach)
         {
             RequestId = requestId;
             OperationId = operationId;
@@ -1466,6 +1484,8 @@ namespace FLTCOM.Core.Protocol
             StagePlan = Require.Items(stagePlan, "stagePlan");
             AutoActions = Require.Items(autoActions, "autoActions");
             Deployment = deployment;
+            SiteCheck = siteCheck;
+            Approach = approach;
         }
 
         public uint RequestId { get; }
@@ -1518,7 +1538,13 @@ namespace FLTCOM.Core.Protocol
         /// <summary>The payloads, releases and carrier return of a constellation deployment, null otherwise.</summary>
         public Deployment? Deployment { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (briefing ?? throw new ArgumentNullException(nameof(briefing)))(this);
+        /// <summary>For a landing: the surface analyser's read of the ground round the requested spot and the spot it picks. Null for every other briefing, and when the game cannot read the terrain.</summary>
+        public SiteCheck? SiteCheck { get; }
+
+        /// <summary>For a landing straight from an orbit around another body: its cost against capturing first, and how fast it comes in. Null for every other briefing.</summary>
+        public DirectApproach? Approach { get; }
+
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (briefing ?? throw new ArgumentNullException(nameof(briefing)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1544,6 +1570,8 @@ namespace FLTCOM.Core.Protocol
             w.Name("stagePlan"); w.BeginArray(); foreach (StagePlanLine item0 in StagePlan) { item0.Write(w); } w.EndArray();
             w.Name("autoActions"); w.BeginArray(); foreach (AutoAction item0 in AutoActions) { item0.Write(w); } w.EndArray();
             w.Name("deployment"); if (Deployment is null) { w.Null(); } else { Deployment.Write(w); }
+            w.Name("siteCheck"); if (SiteCheck is null) { w.Null(); } else { SiteCheck.Write(w); }
+            w.Name("approach"); if (Approach is null) { w.Null(); } else { Approach.Write(w); }
             w.EndObject();
         }
 
@@ -1569,7 +1597,55 @@ namespace FLTCOM.Core.Protocol
                 node.Field(path, "porkchop").Kind == JsonKind.Null ? null : PorkchopPlot.Read(node.Field(path, "porkchop"), path + ".porkchop"),
                 node.Field(path, "stagePlan").AsArray(path + ".stagePlan", (n0, i0) => StagePlanLine.Read(n0, path + ".stagePlan" + "[" + i0 + "]")),
                 node.Field(path, "autoActions").AsArray(path + ".autoActions", (n0, i0) => AutoAction.Read(n0, path + ".autoActions" + "[" + i0 + "]")),
-                node.Field(path, "deployment").Kind == JsonKind.Null ? null : Deployment.Read(node.Field(path, "deployment"), path + ".deployment"));
+                node.Field(path, "deployment").Kind == JsonKind.Null ? null : Deployment.Read(node.Field(path, "deployment"), path + ".deployment"),
+                node.Field(path, "siteCheck").Kind == JsonKind.Null ? null : SiteCheck.Read(node.Field(path, "siteCheck"), path + ".siteCheck"),
+                node.Field(path, "approach").Kind == JsonKind.Null ? null : DirectApproach.Read(node.Field(path, "approach"), path + ".approach"));
+        }
+    }
+
+    /// <summary>A landing flown straight from an orbit around another body, weighed against a transfer into low orbit and a landing from there.</summary>
+    public sealed class DirectApproach
+    {
+        private static readonly string[] Fields = { "body", "arrivalSpeed", "deltaV", "captureDeltaV" };
+
+        public DirectApproach(string body, double arrivalSpeed, double deltaV, double? captureDeltaV)
+        {
+            Body = body ?? throw new ArgumentNullException("body");
+            ArrivalSpeed = Require.Finite(arrivalSpeed, "arrivalSpeed");
+            DeltaV = Require.Finite(deltaV, "deltaV");
+            CaptureDeltaV = captureDeltaV is double captureDeltaVValue ? Require.Finite(captureDeltaVValue, "captureDeltaV") : (double?)null;
+        }
+
+        /// <summary>The body landed on.</summary>
+        public string Body { get; }
+
+        /// <summary>Speed at the target height on the aimed pass, before braking. Unit: m/s.</summary>
+        public double ArrivalSpeed { get; }
+
+        /// <summary>The whole direct landing: transfer, landing aim, braking and descent reserves. Unit: m/s.</summary>
+        public double DeltaV { get; }
+
+        /// <summary>A transfer into the standard low orbit, a deorbit and the same descent; null when that cannot be planned. Unit: m/s.</summary>
+        public double? CaptureDeltaV { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("body"); w.String(Body);
+            w.Name("arrivalSpeed"); w.Number(ArrivalSpeed);
+            w.Name("deltaV"); w.Number(DeltaV);
+            w.Name("captureDeltaV"); if (CaptureDeltaV is null) { w.Null(); } else { w.Number(CaptureDeltaV.Value); }
+            w.EndObject();
+        }
+
+        internal static DirectApproach Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new DirectApproach(
+                node.Field(path, "body").AsString(path + ".body"),
+                node.Field(path, "arrivalSpeed").AsNumber(path + ".arrivalSpeed"),
+                node.Field(path, "deltaV").AsNumber(path + ".deltaV"),
+                node.Field(path, "captureDeltaV").Kind == JsonKind.Null ? null : (double?)node.Field(path, "captureDeltaV").AsNumber(path + ".captureDeltaV"));
         }
     }
 
@@ -1672,7 +1748,7 @@ namespace FLTCOM.Core.Protocol
 
         public IReadOnlyList<Prompt> Prompts { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (missions ?? throw new ArgumentNullException(nameof(missions)))(this);
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (missions ?? throw new ArgumentNullException(nameof(missions)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -1698,9 +1774,9 @@ namespace FLTCOM.Core.Protocol
     /// <summary>What the orbit should become.</summary>
     public sealed class OrbitChangeRequest
     {
-        private static readonly string[] Fields = { "kind", "altitude", "periapsis", "inclination", "lan", "body", "targetVesselId", "targetPortId", "landing", "autoSystems", "endOfLife" };
+        private static readonly string[] Fields = { "kind", "altitude", "periapsis", "inclination", "lan", "body", "targetVesselId", "targetPortId", "landing", "autoSystems", "endOfLife", "override" };
 
-        public OrbitChangeRequest(ChangeKind kind, double? altitude, double? periapsis, double? inclination, double? lan, string? body, uint? targetVesselId, uint? targetPortId, LandingTarget? landing, bool? autoSystems, EndOfLife? endOfLife)
+        public OrbitChangeRequest(ChangeKind kind, double? altitude, double? periapsis, double? inclination, double? lan, string? body, uint? targetVesselId, uint? targetPortId, LandingTarget? landing, bool? autoSystems, EndOfLife? endOfLife, bool? @override)
         {
             Kind = Require.Defined(kind, "kind");
             Altitude = altitude is double altitudeValue ? Require.Finite(altitudeValue, "altitude") : (double?)null;
@@ -1713,6 +1789,7 @@ namespace FLTCOM.Core.Protocol
             Landing = landing;
             AutoSystems = autoSystems;
             EndOfLife = endOfLife;
+            Override = @override;
         }
 
         public ChangeKind Kind { get; }
@@ -1729,7 +1806,7 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Longitude of the ascending node for launch: the launch then waits for the site to pass under that plane. For deployConstellation, the ring's ascending node, null meaning 0. Needs an inclination. Otherwise null. Unit: rad.</summary>
         public double? Lan { get; }
 
-        /// <summary>The body a transfer flies to, by name; the orbit there is circular at altitude, inclined by inclination when that is set. Otherwise null.</summary>
+        /// <summary>The body a transfer flies to, by name; the orbit there is circular at altitude, inclined by inclination when that is set. For land, the body to land on straight from an orbit around another body, with no capture orbit; null lands on the body the vessel orbits. Otherwise null.</summary>
         public string? Body { get; }
 
         /// <summary>The vessel a rendezvous meets, by persistentId; otherwise null.</summary>
@@ -1747,6 +1824,9 @@ namespace FLTCOM.Core.Protocol
         /// <summary>What a deployConstellation's transfer stage does once its satellites are out; null picks burnUp where the body has air and the delta-v suffices, otherwise park. Null for every other kind.</summary>
         public EndOfLife? EndOfLife { get; }
 
+        /// <summary>true lets the player approve a plan with red contingencies: they show as amber, prefixed overridden, and FLTCOM raises no crash alarms for that operation. null or false: a red contingency blocks approval.</summary>
+        public bool? Override { get; }
+
         internal void Write(JsonWriter w)
         {
             w.BeginObject();
@@ -1761,6 +1841,7 @@ namespace FLTCOM.Core.Protocol
             w.Name("landing"); if (Landing is null) { w.Null(); } else { Landing.Write(w); }
             w.Name("autoSystems"); if (AutoSystems is null) { w.Null(); } else { w.Bool(AutoSystems.Value); }
             w.Name("endOfLife"); if (EndOfLife is null) { w.Null(); } else { w.String(Wire.Name(EndOfLife.Value)); }
+            w.Name("override"); if (Override is null) { w.Null(); } else { w.Bool(Override.Value); }
             w.EndObject();
         }
 
@@ -1778,11 +1859,12 @@ namespace FLTCOM.Core.Protocol
                 node.Field(path, "targetPortId").Kind == JsonKind.Null ? null : (uint?)node.Field(path, "targetPortId").AsUInt(path + ".targetPortId"),
                 node.Field(path, "landing").Kind == JsonKind.Null ? null : LandingTarget.Read(node.Field(path, "landing"), path + ".landing"),
                 node.Field(path, "autoSystems").Kind == JsonKind.Null ? null : (bool?)node.Field(path, "autoSystems").AsBool(path + ".autoSystems"),
-                node.Field(path, "endOfLife").Kind == JsonKind.Null ? null : (EndOfLife?)Wire.ReadEndOfLife(node.Field(path, "endOfLife").AsString(path + ".endOfLife"), path + ".endOfLife"));
+                node.Field(path, "endOfLife").Kind == JsonKind.Null ? null : (EndOfLife?)Wire.ReadEndOfLife(node.Field(path, "endOfLife").AsString(path + ".endOfLife"), path + ".endOfLife"),
+                node.Field(path, "override").Kind == JsonKind.Null ? null : (bool?)node.Field(path, "override").AsBool(path + ".override"));
         }
     }
 
-    /// <summary>raiseApoapsis: raise every apoapsis by altitude metres. spreadEvenly: one circular orbit at altitude with the vessels equally spaced around it. launch: fly a vessel on the launch pad to orbit. transfer: fly one vessel to a circular orbit at altitude around body, at inclination there when set. rendezvous: close on targetVesselId and hold within 50 m. dock: rendezvous, then dock with RCS to targetPortId, or the best free port when it is null. land: deorbit and touch down at landing. deployConstellation: release every payload of the carrier onto one circle at altitude around the body it orbits, in the plane set by inclination and lan (equatorial when inclination is null), evenly spaced, then bring the carrier home.</summary>
+    /// <summary>raiseApoapsis: raise every apoapsis by altitude metres. spreadEvenly: one circular orbit at altitude with the vessels equally spaced around it. launch: fly a vessel on the launch pad to orbit. transfer: fly one vessel to a circular orbit at altitude around body, at inclination there when set. rendezvous: close on targetVesselId and hold within 50 m. dock: rendezvous, then dock with RCS to targetPortId, or the best free port when it is null. land: deorbit and touch down at landing, or, with body set to another body, fly there and land with no capture orbit. deployConstellation: release every payload of the carrier onto one circle at altitude around the body it orbits, in the plane set by inclination and lan (equatorial when inclination is null), evenly spaced, then bring the carrier home.</summary>
     public enum ChangeKind
     {
         Circularize,
@@ -1804,13 +1886,14 @@ namespace FLTCOM.Core.Protocol
     /// <summary>Where a landing touches down. launchPad and runway are the KSC spots on the home planet, and their coordinates are fixed by the server; custom uses latitude and longitude on the vessel's body.</summary>
     public sealed class LandingTarget
     {
-        private static readonly string[] Fields = { "site", "latitude", "longitude" };
+        private static readonly string[] Fields = { "site", "latitude", "longitude", "exact" };
 
-        public LandingTarget(LandingSite site, double latitude, double longitude)
+        public LandingTarget(LandingSite site, double latitude, double longitude, bool? exact)
         {
             Site = Require.Defined(site, "site");
             Latitude = Require.Finite(latitude, "latitude");
             Longitude = Require.Finite(longitude, "longitude");
+            Exact = exact;
         }
 
         public LandingSite Site { get; }
@@ -1821,12 +1904,16 @@ namespace FLTCOM.Core.Protocol
         /// <summary>East-positive. Unit: rad.</summary>
         public double Longitude { get; }
 
+        /// <summary>true lands on latitude and longitude even when the ground there is steep or cramped. null or false: the plan aims at the spot the surface analyser picks, and the final descent picks again among the level ground within reach.</summary>
+        public bool? Exact { get; }
+
         internal void Write(JsonWriter w)
         {
             w.BeginObject();
             w.Name("site"); w.String(Wire.Name(Site));
             w.Name("latitude"); w.Number(Latitude);
             w.Name("longitude"); w.Number(Longitude);
+            w.Name("exact"); if (Exact is null) { w.Null(); } else { w.Bool(Exact.Value); }
             w.EndObject();
         }
 
@@ -1836,7 +1923,8 @@ namespace FLTCOM.Core.Protocol
             return new LandingTarget(
                 Wire.ReadLandingSite(node.Field(path, "site").AsString(path + ".site"), path + ".site"),
                 node.Field(path, "latitude").AsNumber(path + ".latitude"),
-                node.Field(path, "longitude").AsNumber(path + ".longitude"));
+                node.Field(path, "longitude").AsNumber(path + ".longitude"),
+                node.Field(path, "exact").Kind == JsonKind.Null ? null : (bool?)node.Field(path, "exact").AsBool(path + ".exact"));
         }
     }
 
@@ -1922,6 +2010,334 @@ namespace FLTCOM.Core.Protocol
         }
     }
 
+    public sealed class CommsNetwork
+    {
+        private static readonly string[] Fields = { "stations", "links" };
+
+        public CommsNetwork(IReadOnlyList<GroundStation> stations, IReadOnlyList<CommsLink> links)
+        {
+            Stations = Require.UniqueBy(Require.Items(stations, "stations"), item => item.Id, "stations");
+            Links = Require.Items(links, "links");
+        }
+
+        public IReadOnlyList<GroundStation> Stations { get; }
+
+        public IReadOnlyList<CommsLink> Links { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("stations"); w.BeginArray(); foreach (GroundStation item0 in Stations) { item0.Write(w); } w.EndArray();
+            w.Name("links"); w.BeginArray(); foreach (CommsLink item0 in Links) { item0.Write(w); } w.EndArray();
+            w.EndObject();
+        }
+
+        internal static CommsNetwork Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new CommsNetwork(
+                JsonNode.UniqueBy(node.Field(path, "stations").AsArray(path + ".stations", (n0, i0) => GroundStation.Read(n0, path + ".stations" + "[" + i0 + "]")), item => item.Id, path + ".stations", "id"),
+                node.Field(path, "links").AsArray(path + ".links", (n0, i0) => CommsLink.Read(n0, path + ".links" + "[" + i0 + "]")));
+        }
+    }
+
+    /// <summary>A CommNet ground station, such as the KSC dish.</summary>
+    public sealed class GroundStation
+    {
+        private static readonly string[] Fields = { "id", "name", "body", "latitude", "longitude", "altitude" };
+
+        public GroundStation(string id, string name, string body, double latitude, double longitude, double altitude)
+        {
+            Id = id ?? throw new ArgumentNullException("id");
+            Name = name ?? throw new ArgumentNullException("name");
+            Body = body ?? throw new ArgumentNullException("body");
+            Latitude = Require.Finite(latitude, "latitude");
+            Longitude = Require.Finite(longitude, "longitude");
+            Altitude = Require.Finite(altitude, "altitude");
+        }
+
+        /// <summary>station:&lt;node name&gt;, the key links use.</summary>
+        public string Id { get; }
+
+        public string Name { get; }
+
+        public string Body { get; }
+
+        /// <summary>Unit: rad.</summary>
+        public double Latitude { get; }
+
+        /// <summary>East-positive, in (-π, π]. Unit: rad.</summary>
+        public double Longitude { get; }
+
+        /// <summary>Above sea level. Unit: m.</summary>
+        public double Altitude { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("id"); w.String(Id);
+            w.Name("name"); w.String(Name);
+            w.Name("body"); w.String(Body);
+            w.Name("latitude"); w.Number(Latitude);
+            w.Name("longitude"); w.Number(Longitude);
+            w.Name("altitude"); w.Number(Altitude);
+            w.EndObject();
+        }
+
+        internal static GroundStation Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new GroundStation(
+                node.Field(path, "id").AsString(path + ".id"),
+                node.Field(path, "name").AsString(path + ".name"),
+                node.Field(path, "body").AsString(path + ".body"),
+                node.Field(path, "latitude").AsNumber(path + ".latitude"),
+                node.Field(path, "longitude").AsNumber(path + ".longitude"),
+                node.Field(path, "altitude").AsNumber(path + ".altitude"));
+        }
+    }
+
+    /// <summary>One hop of a control path. Each pair of nodes appears once, whichever way the signal runs.</summary>
+    public sealed class CommsLink
+    {
+        private static readonly string[] Fields = { "from", "to", "strength" };
+
+        public CommsLink(string from, string to, double strength)
+        {
+            From = from ?? throw new ArgumentNullException("from");
+            To = to ?? throw new ArgumentNullException("to");
+            Strength = Require.Finite(strength, "strength");
+        }
+
+        /// <summary>vessel:&lt;vessel id&gt; or station:&lt;node name&gt;.</summary>
+        public string From { get; }
+
+        public string To { get; }
+
+        /// <summary>Signal strength of the hop, 0 to 1.</summary>
+        public double Strength { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("from"); w.String(From);
+            w.Name("to"); w.String(To);
+            w.Name("strength"); w.Number(Strength);
+            w.EndObject();
+        }
+
+        internal static CommsLink Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new CommsLink(
+                node.Field(path, "from").AsString(path + ".from"),
+                node.Field(path, "to").AsString(path + ".to"),
+                node.Field(path, "strength").AsNumber(path + ".strength"));
+        }
+    }
+
+    /// <summary>A square of terrain samples. Level L splits the body into 2^(L+1) columns and 2^L rows of tiles; x counts east from 180 W, y south from the north pole.</summary>
+    public sealed class ReliefTileKey
+    {
+        private static readonly string[] Fields = { "level", "x", "y" };
+
+        public ReliefTileKey(uint level, uint x, uint y)
+        {
+            Level = level;
+            X = x;
+            Y = y;
+        }
+
+        public uint Level { get; }
+
+        public uint X { get; }
+
+        public uint Y { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("level"); w.Number((long)Level);
+            w.Name("x"); w.Number((long)X);
+            w.Name("y"); w.Number((long)Y);
+            w.EndObject();
+        }
+
+        internal static ReliefTileKey Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new ReliefTileKey(
+                node.Field(path, "level").AsUInt(path + ".level"),
+                node.Field(path, "x").AsUInt(path + ".x"),
+                node.Field(path, "y").AsUInt(path + ".y"));
+        }
+    }
+
+    /// <summary>The display shows a body's surface map and wants these relief tiles, coarsest first. Each request replaces the last; the server also answers with scanCoverage while SCANsat is readable, at most every few seconds per body.</summary>
+    public sealed class SurfaceRequest : ClientMessage
+    {
+        private static readonly string[] Fields = { "protocolVersion", "type", "body", "tiles" };
+
+        public SurfaceRequest(string body, IReadOnlyList<ReliefTileKey> tiles)
+        {
+            Body = body ?? throw new ArgumentNullException("body");
+            Tiles = Require.Items(tiles, "tiles");
+        }
+
+        public string Body { get; }
+
+        public IReadOnlyList<ReliefTileKey> Tiles { get; }
+
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (surfaceRequest ?? throw new ArgumentNullException(nameof(surfaceRequest)))(this);
+
+        internal override void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("protocolVersion"); w.Number((long)ProtocolInfo.Version);
+            w.Name("type"); w.String("surfaceRequest");
+            w.Name("body"); w.String(Body);
+            w.Name("tiles"); w.BeginArray(); foreach (ReliefTileKey item0 in Tiles) { item0.Write(w); } w.EndArray();
+            w.EndObject();
+        }
+
+        internal static new SurfaceRequest Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new SurfaceRequest(
+                node.Field(path, "body").AsString(path + ".body"),
+                node.Field(path, "tiles").AsArray(path + ".tiles", (n0, i0) => ReliefTileKey.Read(n0, path + ".tiles" + "[" + i0 + "]")));
+        }
+    }
+
+    /// <summary>Terrain heights of one tile, sampled from the game at cell centres.</summary>
+    public sealed class ReliefTile : ServerMessage
+    {
+        private static readonly string[] Fields = { "protocolVersion", "type", "body", "level", "x", "y", "width", "height", "minAltitude", "maxAltitude", "heights" };
+
+        public ReliefTile(string body, uint level, uint x, uint y, uint width, uint height, double minAltitude, double maxAltitude, string heights)
+        {
+            Body = body ?? throw new ArgumentNullException("body");
+            Level = level;
+            X = x;
+            Y = y;
+            Width = width;
+            Height = height;
+            MinAltitude = Require.Finite(minAltitude, "minAltitude");
+            MaxAltitude = Require.Finite(maxAltitude, "maxAltitude");
+            Heights = heights ?? throw new ArgumentNullException("heights");
+        }
+
+        public string Body { get; }
+
+        public uint Level { get; }
+
+        public uint X { get; }
+
+        public uint Y { get; }
+
+        public uint Width { get; }
+
+        public uint Height { get; }
+
+        /// <summary>Lowest sample. Below sea level is negative; oceans are not flattened. Unit: m.</summary>
+        public double MinAltitude { get; }
+
+        /// <summary>Unit: m.</summary>
+        public double MaxAltitude { get; }
+
+        /// <summary>Base64 of width × height little-endian uint16, row by row from the north-west corner. 0 is minAltitude, 65535 is maxAltitude.</summary>
+        public string Heights { get; }
+
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (relief ?? throw new ArgumentNullException(nameof(relief)))(this);
+
+        internal override void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("protocolVersion"); w.Number((long)ProtocolInfo.Version);
+            w.Name("type"); w.String("relief");
+            w.Name("body"); w.String(Body);
+            w.Name("level"); w.Number((long)Level);
+            w.Name("x"); w.Number((long)X);
+            w.Name("y"); w.Number((long)Y);
+            w.Name("width"); w.Number((long)Width);
+            w.Name("height"); w.Number((long)Height);
+            w.Name("minAltitude"); w.Number(MinAltitude);
+            w.Name("maxAltitude"); w.Number(MaxAltitude);
+            w.Name("heights"); w.String(Heights);
+            w.EndObject();
+        }
+
+        internal static new ReliefTile Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new ReliefTile(
+                node.Field(path, "body").AsString(path + ".body"),
+                node.Field(path, "level").AsUInt(path + ".level"),
+                node.Field(path, "x").AsUInt(path + ".x"),
+                node.Field(path, "y").AsUInt(path + ".y"),
+                node.Field(path, "width").AsUInt(path + ".width"),
+                node.Field(path, "height").AsUInt(path + ".height"),
+                node.Field(path, "minAltitude").AsNumber(path + ".minAltitude"),
+                node.Field(path, "maxAltitude").AsNumber(path + ".maxAltitude"),
+                node.Field(path, "heights").AsString(path + ".heights"));
+        }
+    }
+
+    /// <summary>Where SCANsat's altimetry has mapped a body, one bit per degree cell.</summary>
+    public sealed class ScanCoverage : ServerMessage
+    {
+        private static readonly string[] Fields = { "protocolVersion", "type", "body", "width", "height", "fraction", "cells" };
+
+        public ScanCoverage(string body, uint width, uint height, double fraction, string cells)
+        {
+            Body = body ?? throw new ArgumentNullException("body");
+            Width = width;
+            Height = height;
+            Fraction = Require.Finite(fraction, "fraction");
+            Cells = cells ?? throw new ArgumentNullException("cells");
+        }
+
+        public string Body { get; }
+
+        /// <summary>Cells around, 360.</summary>
+        public uint Width { get; }
+
+        /// <summary>Cells from pole to pole, 180.</summary>
+        public uint Height { get; }
+
+        /// <summary>Share of cells mapped, 0 to 1.</summary>
+        public double Fraction { get; }
+
+        /// <summary>Base64 bitmask, row by row from the north pole, each row east from 180 W. Bit i is byte i/8, bit i%8 counting from the low bit; 1 is mapped.</summary>
+        public string Cells { get; }
+
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (scanCoverage ?? throw new ArgumentNullException(nameof(scanCoverage)))(this);
+
+        internal override void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("protocolVersion"); w.Number((long)ProtocolInfo.Version);
+            w.Name("type"); w.String("scanCoverage");
+            w.Name("body"); w.String(Body);
+            w.Name("width"); w.Number((long)Width);
+            w.Name("height"); w.Number((long)Height);
+            w.Name("fraction"); w.Number(Fraction);
+            w.Name("cells"); w.String(Cells);
+            w.EndObject();
+        }
+
+        internal static new ScanCoverage Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new ScanCoverage(
+                node.Field(path, "body").AsString(path + ".body"),
+                node.Field(path, "width").AsUInt(path + ".width"),
+                node.Field(path, "height").AsUInt(path + ".height"),
+                node.Field(path, "fraction").AsNumber(path + ".fraction"),
+                node.Field(path, "cells").AsString(path + ".cells"));
+        }
+    }
+
     /// <summary>waypoint: a custom waypoint the player placed. contract: a contract's waypoint. flag: a planted flag. vessel: a landed or splashed vessel. site: the launch pad or the runway on the home planet, with id site:launchPad or site:runway.</summary>
     public enum SurfaceMarkerKind
     {
@@ -1937,6 +2353,164 @@ namespace FLTCOM.Core.Protocol
         LaunchPad,
         Runway,
         Custom,
+    }
+
+    /// <summary>The surface analyser's read of a landing target, from terrain heights on a grid round it. slope is the steepest ground within footprint of the spot; above limit a lander may tip or slide. room and area say how much level ground surrounds it.</summary>
+    public sealed class SiteCheck
+    {
+        private static readonly string[] Fields = { "latitude", "longitude", "slope", "limit", "footprint", "searchRadius", "room", "area", "flatSpot", "aimedAtFlatSpot", "reason", "rule" };
+
+        public SiteCheck(double latitude, double longitude, double slope, double limit, double footprint, double searchRadius, double room, double area, FlatSpot? flatSpot, bool aimedAtFlatSpot, string reason, string rule)
+        {
+            Latitude = Require.Finite(latitude, "latitude");
+            Longitude = Require.Finite(longitude, "longitude");
+            Slope = Require.Finite(slope, "slope");
+            Limit = Require.Finite(limit, "limit");
+            Footprint = Require.Finite(footprint, "footprint");
+            SearchRadius = Require.Finite(searchRadius, "searchRadius");
+            Room = Require.Finite(room, "room");
+            Area = Require.Finite(area, "area");
+            FlatSpot = flatSpot;
+            AimedAtFlatSpot = aimedAtFlatSpot;
+            Reason = reason ?? throw new ArgumentNullException("reason");
+            Rule = rule ?? throw new ArgumentNullException("rule");
+        }
+
+        /// <summary>The requested spot. Unit: rad.</summary>
+        public double Latitude { get; }
+
+        /// <summary>East-positive. Unit: rad.</summary>
+        public double Longitude { get; }
+
+        /// <summary>Steepest ground within footprint of the spot, from the horizontal. Unit: rad.</summary>
+        public double Slope { get; }
+
+        /// <summary>Steepest ground this vessel lands on: half the angle it tips over at, from its legs and centre of mass, at most 8 degrees; 5 degrees when its stance cannot be read. Unit: rad.</summary>
+        public double Limit { get; }
+
+        /// <summary>Radius around a spot that its slope covers: the touchdown scatter of the final descent. Unit: m.</summary>
+        public double Footprint { get; }
+
+        /// <summary>How far the analyser looked for level ground. Unit: m.</summary>
+        public double SearchRadius { get; }
+
+        /// <summary>Radius of level ground round the requested spot, up to 150 m; 0 when it is steep. Unit: m.</summary>
+        public double Room { get; }
+
+        /// <summary>Square metres: size of the stretch of level ground the requested spot lies in; 0 when it is steep.</summary>
+        public double Area { get; }
+
+        /// <summary>The spot the analyser picks when it is not the requested one: level ground near a steep target, or roomier level ground near a cramped one. Null when the requested spot wins or nothing level is within searchRadius.</summary>
+        public FlatSpot? FlatSpot { get; }
+
+        /// <summary>true when the plan lands on flatSpot instead of the requested spot, because the request did not ask for the exact spot.</summary>
+        public bool AimedAtFlatSpot { get; }
+
+        /// <summary>Why the plan lands where it does, in one line.</summary>
+        public string Reason { get; }
+
+        /// <summary>How the analyser weighs flatness, distance and room, in one line.</summary>
+        public string Rule { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("latitude"); w.Number(Latitude);
+            w.Name("longitude"); w.Number(Longitude);
+            w.Name("slope"); w.Number(Slope);
+            w.Name("limit"); w.Number(Limit);
+            w.Name("footprint"); w.Number(Footprint);
+            w.Name("searchRadius"); w.Number(SearchRadius);
+            w.Name("room"); w.Number(Room);
+            w.Name("area"); w.Number(Area);
+            w.Name("flatSpot"); if (FlatSpot is null) { w.Null(); } else { FlatSpot.Write(w); }
+            w.Name("aimedAtFlatSpot"); w.Bool(AimedAtFlatSpot);
+            w.Name("reason"); w.String(Reason);
+            w.Name("rule"); w.String(Rule);
+            w.EndObject();
+        }
+
+        internal static SiteCheck Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new SiteCheck(
+                node.Field(path, "latitude").AsNumber(path + ".latitude"),
+                node.Field(path, "longitude").AsNumber(path + ".longitude"),
+                node.Field(path, "slope").AsNumber(path + ".slope"),
+                node.Field(path, "limit").AsNumber(path + ".limit"),
+                node.Field(path, "footprint").AsNumber(path + ".footprint"),
+                node.Field(path, "searchRadius").AsNumber(path + ".searchRadius"),
+                node.Field(path, "room").AsNumber(path + ".room"),
+                node.Field(path, "area").AsNumber(path + ".area"),
+                node.Field(path, "flatSpot").Kind == JsonKind.Null ? null : FlatSpot.Read(node.Field(path, "flatSpot"), path + ".flatSpot"),
+                node.Field(path, "aimedAtFlatSpot").AsBool(path + ".aimedAtFlatSpot"),
+                node.Field(path, "reason").AsString(path + ".reason"),
+                node.Field(path, "rule").AsString(path + ".rule"));
+        }
+    }
+
+    /// <summary>Level ground the surface analyser prefers to the requested spot.</summary>
+    public sealed class FlatSpot
+    {
+        private static readonly string[] Fields = { "latitude", "longitude", "slope", "distance", "bearing", "room", "area" };
+
+        public FlatSpot(double latitude, double longitude, double slope, double distance, double bearing, double room, double area)
+        {
+            Latitude = Require.Finite(latitude, "latitude");
+            Longitude = Require.Finite(longitude, "longitude");
+            Slope = Require.Finite(slope, "slope");
+            Distance = Require.Finite(distance, "distance");
+            Bearing = Require.Finite(bearing, "bearing");
+            Room = Require.Finite(room, "room");
+            Area = Require.Finite(area, "area");
+        }
+
+        /// <summary>Unit: rad.</summary>
+        public double Latitude { get; }
+
+        /// <summary>East-positive. Unit: rad.</summary>
+        public double Longitude { get; }
+
+        /// <summary>Steepest ground within footprint of this spot. Unit: rad.</summary>
+        public double Slope { get; }
+
+        /// <summary>Along the ground from the requested spot. Unit: m.</summary>
+        public double Distance { get; }
+
+        /// <summary>From the requested spot, clockwise from north. Unit: rad.</summary>
+        public double Bearing { get; }
+
+        /// <summary>Radius of level ground round this spot, up to 150 m. Unit: m.</summary>
+        public double Room { get; }
+
+        /// <summary>Square metres: size of the stretch of level ground this spot lies in.</summary>
+        public double Area { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("latitude"); w.Number(Latitude);
+            w.Name("longitude"); w.Number(Longitude);
+            w.Name("slope"); w.Number(Slope);
+            w.Name("distance"); w.Number(Distance);
+            w.Name("bearing"); w.Number(Bearing);
+            w.Name("room"); w.Number(Room);
+            w.Name("area"); w.Number(Area);
+            w.EndObject();
+        }
+
+        internal static FlatSpot Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new FlatSpot(
+                node.Field(path, "latitude").AsNumber(path + ".latitude"),
+                node.Field(path, "longitude").AsNumber(path + ".longitude"),
+                node.Field(path, "slope").AsNumber(path + ".slope"),
+                node.Field(path, "distance").AsNumber(path + ".distance"),
+                node.Field(path, "bearing").AsNumber(path + ".bearing"),
+                node.Field(path, "room").AsNumber(path + ".room"),
+                node.Field(path, "area").AsNumber(path + ".area"));
+        }
     }
 
     /// <summary>Where and when the descent is predicted to touch down.</summary>
@@ -2663,14 +3237,17 @@ namespace FLTCOM.Core.Protocol
     /// <summary>Where a descent stands: the guidance phase, height over the ground under the vessel, vertical speed and the predicted miss.</summary>
     public sealed class DescentStatus
     {
-        private static readonly string[] Fields = { "phase", "altitude", "verticalSpeed", "miss" };
+        private static readonly string[] Fields = { "phase", "altitude", "verticalSpeed", "miss", "terrainFloor", "stopping", "touchdown" };
 
-        public DescentStatus(DescentPhase phase, double altitude, double verticalSpeed, double? miss)
+        public DescentStatus(DescentPhase phase, double altitude, double verticalSpeed, double? miss, double? terrainFloor, bool stopping, DescentTouchdown? touchdown)
         {
             Phase = Require.Defined(phase, "phase");
             Altitude = Require.Finite(altitude, "altitude");
             VerticalSpeed = Require.Finite(verticalSpeed, "verticalSpeed");
             Miss = miss is double missValue ? Require.Finite(missValue, "miss") : (double?)null;
+            TerrainFloor = terrainFloor is double terrainFloorValue ? Require.Finite(terrainFloorValue, "terrainFloor") : (double?)null;
+            Stopping = stopping;
+            Touchdown = touchdown;
         }
 
         public DescentPhase Phase { get; }
@@ -2684,6 +3261,15 @@ namespace FLTCOM.Core.Protocol
         /// <summary>Predicted touchdown to target; null before the first prediction reaches the ground. Unit: m.</summary>
         public double? Miss { get; }
 
+        /// <summary>Altitude above sea level the braking stays over, to clear high ground between the vessel and the target; null when none stands in the way. Unit: m.</summary>
+        public double? TerrainFloor { get; }
+
+        /// <summary>The braking has turned into a full-thrust stop that holds height or climbs, because the ground ahead comes up before the vessel could stop.</summary>
+        public bool Stopping { get; }
+
+        /// <summary>Where the final descent puts the vessel down, chosen as it begins; null before.</summary>
+        public DescentTouchdown? Touchdown { get; }
+
         internal void Write(JsonWriter w)
         {
             w.BeginObject();
@@ -2691,6 +3277,9 @@ namespace FLTCOM.Core.Protocol
             w.Name("altitude"); w.Number(Altitude);
             w.Name("verticalSpeed"); w.Number(VerticalSpeed);
             w.Name("miss"); if (Miss is null) { w.Null(); } else { w.Number(Miss.Value); }
+            w.Name("terrainFloor"); if (TerrainFloor is null) { w.Null(); } else { w.Number(TerrainFloor.Value); }
+            w.Name("stopping"); w.Bool(Stopping);
+            w.Name("touchdown"); if (Touchdown is null) { w.Null(); } else { Touchdown.Write(w); }
             w.EndObject();
         }
 
@@ -2701,8 +3290,88 @@ namespace FLTCOM.Core.Protocol
                 Wire.ReadDescentPhase(node.Field(path, "phase").AsString(path + ".phase"), path + ".phase"),
                 node.Field(path, "altitude").AsNumber(path + ".altitude"),
                 node.Field(path, "verticalSpeed").AsNumber(path + ".verticalSpeed"),
-                node.Field(path, "miss").Kind == JsonKind.Null ? null : (double?)node.Field(path, "miss").AsNumber(path + ".miss"));
+                node.Field(path, "miss").Kind == JsonKind.Null ? null : (double?)node.Field(path, "miss").AsNumber(path + ".miss"),
+                node.Field(path, "terrainFloor").Kind == JsonKind.Null ? null : (double?)node.Field(path, "terrainFloor").AsNumber(path + ".terrainFloor"),
+                node.Field(path, "stopping").AsBool(path + ".stopping"),
+                node.Field(path, "touchdown").Kind == JsonKind.Null ? null : DescentTouchdown.Read(node.Field(path, "touchdown"), path + ".touchdown"));
         }
+    }
+
+    /// <summary>The touchdown spot the final descent picked from the level ground within its reach.</summary>
+    public sealed class DescentTouchdown
+    {
+        private static readonly string[] Fields = { "choice", "latitude", "longitude", "slope", "limit", "fromTarget", "reach", "room" };
+
+        public DescentTouchdown(TouchdownPick choice, double latitude, double longitude, double slope, double limit, double fromTarget, double reach, double room)
+        {
+            Choice = Require.Defined(choice, "choice");
+            Latitude = Require.Finite(latitude, "latitude");
+            Longitude = Require.Finite(longitude, "longitude");
+            Slope = Require.Finite(slope, "slope");
+            Limit = Require.Finite(limit, "limit");
+            FromTarget = Require.Finite(fromTarget, "fromTarget");
+            Reach = Require.Finite(reach, "reach");
+            Room = Require.Finite(room, "room");
+        }
+
+        public TouchdownPick Choice { get; }
+
+        /// <summary>Unit: rad.</summary>
+        public double Latitude { get; }
+
+        /// <summary>East-positive. Unit: rad.</summary>
+        public double Longitude { get; }
+
+        /// <summary>Steepest ground within the touchdown footprint of the spot. Unit: rad.</summary>
+        public double Slope { get; }
+
+        /// <summary>Steepest ground this vessel stands on. Unit: rad.</summary>
+        public double Limit { get; }
+
+        /// <summary>Along the ground from the target. Unit: m.</summary>
+        public double FromTarget { get; }
+
+        /// <summary>How far the final descent could fly, from the delta-v left. Unit: m.</summary>
+        public double Reach { get; }
+
+        /// <summary>Radius of level ground round the spot, up to 150 m; 0 for least. Unit: m.</summary>
+        public double Room { get; }
+
+        internal void Write(JsonWriter w)
+        {
+            w.BeginObject();
+            w.Name("choice"); w.String(Wire.Name(Choice));
+            w.Name("latitude"); w.Number(Latitude);
+            w.Name("longitude"); w.Number(Longitude);
+            w.Name("slope"); w.Number(Slope);
+            w.Name("limit"); w.Number(Limit);
+            w.Name("fromTarget"); w.Number(FromTarget);
+            w.Name("reach"); w.Number(Reach);
+            w.Name("room"); w.Number(Room);
+            w.EndObject();
+        }
+
+        internal static DescentTouchdown Read(JsonNode node, string path)
+        {
+            node.ExpectFields(path, Fields);
+            return new DescentTouchdown(
+                Wire.ReadTouchdownPick(node.Field(path, "choice").AsString(path + ".choice"), path + ".choice"),
+                node.Field(path, "latitude").AsNumber(path + ".latitude"),
+                node.Field(path, "longitude").AsNumber(path + ".longitude"),
+                node.Field(path, "slope").AsNumber(path + ".slope"),
+                node.Field(path, "limit").AsNumber(path + ".limit"),
+                node.Field(path, "fromTarget").AsNumber(path + ".fromTarget"),
+                node.Field(path, "reach").AsNumber(path + ".reach"),
+                node.Field(path, "room").AsNumber(path + ".room"));
+        }
+    }
+
+    /// <summary>target: the target itself is level and best. level: level ground in reach ranks above the target. least: nothing level in reach, the least steep ground.</summary>
+    public enum TouchdownPick
+    {
+        Target,
+        Level,
+        Least,
     }
 
     /// <summary>correct: small burns to put the predicted touchdown on the target. coast: engines off. brake: the braking burn. final: the vertical touchdown. landed: on the ground.</summary>
@@ -2885,7 +3554,7 @@ namespace FLTCOM.Core.Protocol
 
         public IReadOnlyList<Group> Groups { get; }
 
-        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups) => (groups ?? throw new ArgumentNullException(nameof(groups)))(this);
+        public override T Match<T>(Func<ServerHello, T> hello, Func<Fleet, T> fleet, Func<CraftLayout, T> layout, Func<Pong, T> pong, Func<Bye, T> bye, Func<BriefingMessage, T> briefing, Func<Missions, T> missions, Func<GroupRoster, T> groups, Func<ReliefTile, T> relief, Func<ScanCoverage, T> scanCoverage) => (groups ?? throw new ArgumentNullException(nameof(groups)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -2934,7 +3603,7 @@ namespace FLTCOM.Core.Protocol
 
         public IReadOnlyList<uint> VesselIds { get; }
 
-        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit) => (groupEdit ?? throw new ArgumentNullException(nameof(groupEdit)))(this);
+        public override T Match<T>(Func<ClientHello, T> hello, Func<Ping, T> ping, Func<BriefRequest, T> brief, Func<Approve, T> approve, Func<Scrub, T> scrub, Func<Resume, T> resume, Func<Answer, T> answer, Func<GroupEdit, T> groupEdit, Func<SurfaceRequest, T> surfaceRequest) => (groupEdit ?? throw new ArgumentNullException(nameof(groupEdit)))(this);
 
         internal override void Write(JsonWriter w)
         {
@@ -3384,6 +4053,28 @@ namespace FLTCOM.Core.Protocol
                 case "amber": return Alert.Amber;
                 case "red": return Alert.Red;
                 default: throw new ProtocolException(path + ": unknown value '" + value + "', expected one of amber, red");
+            }
+        }
+
+        public static string Name(TouchdownPick value)
+        {
+            switch (value)
+            {
+                case TouchdownPick.Target: return "target";
+                case TouchdownPick.Level: return "level";
+                case TouchdownPick.Least: return "least";
+                default: throw new ArgumentOutOfRangeException(nameof(value), value, null);
+            }
+        }
+
+        public static TouchdownPick ReadTouchdownPick(string value, string path)
+        {
+            switch (value)
+            {
+                case "target": return TouchdownPick.Target;
+                case "level": return TouchdownPick.Level;
+                case "least": return TouchdownPick.Least;
+                default: throw new ProtocolException(path + ": unknown value '" + value + "', expected one of target, level, least");
             }
         }
 

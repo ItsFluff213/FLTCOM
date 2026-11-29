@@ -116,7 +116,7 @@ namespace FLTCOM.Server.Tests
             Directory.Delete(_web, recursive: true);
         }
 
-        private static Fleet FleetNumber(uint seq) => new Fleet(seq, 100.5, 1, null, Array.Empty<Body>(), Array.Empty<Vessel>(), null);
+        private static Fleet FleetNumber(uint seq) => new Fleet(seq, 100.5, 1, null, Array.Empty<Body>(), Array.Empty<Vessel>(), null, null, false);
 
         private void WaitForLog(string line)
         {
@@ -376,8 +376,8 @@ namespace FLTCOM.Server.Tests
         [InlineData("not json")]
         [InlineData("{}")]
         [InlineData("[1,2,3]")]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"launch\"}")]
-        [InlineData("{\"protocolVersion\":14,\"type\":\"ping\",\"nonce\":-1}")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"launch\"}")]
+        [InlineData("{\"protocolVersion\":19,\"type\":\"ping\",\"nonce\":-1}")]
         public void AMessageOutsideTheProtocolIsClosedWith1008(string text)
         {
             using TestClient client = TestClient.Open(_server.Port);
@@ -468,7 +468,7 @@ namespace FLTCOM.Server.Tests
             client.Read<ServerHello>();
             WaitForLog("client 1 connected");
 
-            _server.Publish(new Fleet(1, 0, 1, null, bodies, Array.Empty<Vessel>(), null));
+            _server.Publish(new Fleet(1, 0, 1, null, bodies, Array.Empty<Vessel>(), null, null, false));
 
             Assert.Equal(3000, client.Read<Fleet>().Bodies.Count);
         }

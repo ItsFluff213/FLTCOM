@@ -47,7 +47,7 @@ const burn = (label: string, nodeUt: number, orbitAfter: Orbit | null, vesselId 
 const briefing = (burns: BurnPlan[], kind: ChangeKind = "circularOrbit", patch: Partial<BriefingMessage["change"]> = {}): BriefingMessage =>
   ({
     burns,
-    change: { kind, altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, ...patch },
+    change: { kind, altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: null, autoSystems: null, endOfLife: null, override: null, ...patch },
   }) as unknown as BriefingMessage;
 const distance = (a: Vec3, b: Vec3 = { x: 0, y: 0, z: 0 }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
@@ -100,7 +100,7 @@ describe("maneuverPreview", () => {
     const orbit = circle("Mun", 230_000);
     const descent = { ...circle("Mun", 210_000, Math.PI, 0.095), argumentOfPeriapsis: 0 };
     const land = [burn("deorbit", 100, descent), { ...burn("descent", 130, null), duration: 600 }];
-    const preview = maneuverPreview(briefing(land, "land", { landing: { site: "custom", latitude: 0.03, longitude: 0.5 } }), vessel(orbit), BODIES, 0)!;
+    const preview = maneuverPreview(briefing(land, "land", { landing: { site: "custom", latitude: 0.03, longitude: 0.5, exact: null } }), vessel(orbit), BODIES, 0)!;
 
     const [deorbit, brake] = preview.burns;
     expect(deorbit!.path!.length).toBeGreaterThan(1);

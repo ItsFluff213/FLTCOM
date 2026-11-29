@@ -8,7 +8,6 @@ namespace FLTCOM.Compat
     {
         private static readonly (string Assembly, ByeReason Reason)[] Denials =
         {
-            ("LmpClient", ByeReason.MultiplayerSession),
             ("ksp_plugin_adapter", ByeReason.UnsupportedPhysics),
             ("RealSolarSystem", ByeReason.UnsupportedScale),
         };
@@ -32,7 +31,6 @@ namespace FLTCOM.Compat
         {
             switch (reason)
             {
-                case ByeReason.MultiplayerSession: return "LINK DENIED, MULTIPLAYER SESSION";
                 case ByeReason.UnsupportedPhysics: return "LINK DENIED, UNSUPPORTED PHYSICS";
                 case ByeReason.UnsupportedScale: return "LINK DENIED, UNSUPPORTED SCALE";
                 default: return "LINK DENIED";

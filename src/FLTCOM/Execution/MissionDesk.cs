@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using FLTCOM.Compat;
 using FLTCOM.Core.Execution;
 using FLTCOM.Core.Groups;
 using FLTCOM.Core.Missions;
@@ -46,7 +47,8 @@ namespace FLTCOM.Execution
                     scrub => Runner.Scrub(scrub.OperationId),
                     resume => Runner.Resume(resume.OperationId),
                     answer => Runner.Answer(answer.PromptId, answer.Accept),
-                    edit => EditGroup(edit));
+                    edit => EditGroup(edit),
+                    surface => null);
                 if (error != null)
                 {
                     PluginFiles.Log("mission: " + error);
@@ -121,6 +123,10 @@ namespace FLTCOM.Execution
             Briefing briefing = BriefingBuilder.Build(codename, change, tasks, Planetarium.GetUniversalTime(), gates: gates.Concat(Reserved(change)).ToList(), target: TargetTask(change));
             AutoBriefing auto = AutoBriefing.Of(change, briefing);
             briefing = briefing.Adding(auto.Hazards);
+            if (change.Override)
+            {
+                briefing = briefing.Overridden();
+            }
             string? operationId = null;
             if (briefing.CanApprove && briefing.Burns.Count > 0)
             {
@@ -135,9 +141,10 @@ namespace FLTCOM.Execution
         private static string? Brief(BriefRequest request)
         {
             string codename = string.IsNullOrWhiteSpace(request.Codename) ? Codename.Generate((ulong)DateTime.UtcNow.Ticks) : request.Codename!;
-            if (request.Change.Kind == ChangeKind.Transfer && (request.GroupId != null || FlightGlobals.GetBodyByName(request.Change.Body ?? string.Empty) == null))
+            if (request.Change.Kind == ChangeKind.Transfer && (request.GroupId != null || FlightGlobals.GetBodyByName(request.Change.Body ?? string.Empty) == null)
+                || request.Change.Kind == ChangeKind.Land && request.Change.Body != null && FlightGlobals.GetBodyByName(request.Change.Body) == null)
             {
-                string error = request.GroupId != null ? "a transfer flies one vessel at a time" : "pick a body to transfer to";
+                string error = request.Change.Kind == ChangeKind.Land ? "no body named " + request.Change.Body : request.GroupId != null ? "a transfer flies one vessel at a time" : "pick a body to transfer to";
                 Server?.Send(Refused(request, codename, error), retain: false);
                 return error;
             }
@@ -147,6 +154,12 @@ namespace FLTCOM.Execution
                 if (group == null)
                 {
                     string error = "no group " + request.GroupId;
+                    Server?.Send(Refused(request, codename, error), retain: false);
+                    return error;
+                }
+                if (LunaMultiplayer.Connected)
+                {
+                    string error = "on a server FLTCOM flies only the ship you fly: group operations burn ships in the background";
                     Server?.Send(Refused(request, codename, error), retain: false);
                     return error;
                 }
@@ -166,6 +179,13 @@ namespace FLTCOM.Execution
             }
             OrbitChange change = Change(request.Change, vessel!.mainBody);
             LogEstimate(vessel);
+            // The surface analyser reads the ground before the plan is built, so the plan aims at the spot it picks.
+            Core.Landing.SiteSurvey? survey = change.Kind == OrbitChangeKind.Land && change.Landing != null ? LandingReader.Survey(LandingBodyOf(vessel, change), change.Landing, LandingReader.SafeSlopeOf(vessel)) : null;
+            change = LandingBriefing.AimAt(change, survey, out bool aimedAtFlatSpot);
+            if (aimedAtFlatSpot)
+            {
+                PluginFiles.Log("landing " + vessel.vesselName + ": aiming at " + change.Landing!.Describe() + " instead of the requested spot");
+            }
             double now = Planetarium.GetUniversalTime();
             var gates = new List<Contingency>();
             if (change.Kind == OrbitChangeKind.Dock)
@@ -176,6 +196,14 @@ namespace FLTCOM.Execution
             Briefing briefing = BriefingBuilder.Build(codename, change, new[] { VesselTasks.Task(vessel!, request.PinnedStage, change) }, now, gates: gates, target: TargetTask(change));
             AutoBriefing auto = AutoBriefing.Of(change, briefing);
             briefing = briefing.Adding(auto.Hazards);
+            if (survey != null)
+            {
+                briefing = briefing.Adding(survey.Warnings(vesselId, aimedAtFlatSpot));
+            }
+            if (change.Override)
+            {
+                briefing = briefing.Overridden();
+            }
             string? operationId = null;
             if (briefing.CanApprove && briefing.Burns.Count > 0)
             {
@@ -183,7 +211,7 @@ namespace FLTCOM.Execution
                 Runner.AddBriefed(operationId, codename, change, briefing);
                 LandingReader.Predicted(operationId, briefing.Landing);
             }
-            Server?.Send(Message(request, codename, operationId, request.VesselId, briefing, auto), retain: false);
+            Server?.Send(Message(request, codename, operationId, request.VesselId, briefing, auto, survey, aimedAtFlatSpot), retain: false);
             return null;
         }
 
@@ -213,7 +241,7 @@ namespace FLTCOM.Execution
             return refused;
         }
 
-        private static BriefingMessage Message(BriefRequest request, string codename, string? operationId, uint vesselId, Briefing briefing, AutoBriefing auto) =>
+        private static BriefingMessage Message(BriefRequest request, string codename, string? operationId, uint vesselId, Briefing briefing, AutoBriefing auto, Core.Landing.SiteSurvey? survey = null, bool aimedAtFlatSpot = false) =>
             new BriefingMessage(
                 request.RequestId,
                 operationId,
@@ -233,7 +261,9 @@ namespace FLTCOM.Execution
                 Plot(briefing.Porkchop),
                 auto.Plan.Concat(ReleaseLines(vesselId, briefing.Deployment)).ToList(),
                 auto.Actions,
-                Deployment(briefing.Deployment, vesselId));
+                Deployment(briefing.Deployment, vesselId),
+                survey?.Wire(aimedAtFlatSpot),
+                briefing.Approach == null ? null : new Core.Protocol.DirectApproach(briefing.Approach.Body, briefing.Approach.ArrivalSpeed, briefing.Approach.DeltaV, briefing.Approach.CaptureDeltaV));
 
         /// <summary>One stage-plan line per satellite release, in the order the carrier lets them go.</summary>
         private static IEnumerable<StagePlanLine> ReleaseLines(uint vesselId, Core.Constellation.DeployPlan? plan) =>
@@ -316,6 +346,11 @@ namespace FLTCOM.Execution
             {
                 return vessel.vesselName + " cannot hold a maneuver direction: it needs a probe core or pilot with SAS level " + ManeuverSasLevel + (vessel.loaded ? " (has " + SasLevel(vessel) + ")" : "");
             }
+            string? player = LunaMultiplayer.OtherPilot(vessel);
+            if (player != null)
+            {
+                return vessel.vesselName + " is flown by " + player + " on the server";
+            }
             string? other = vessel.loaded ? ControlRelease.OtherPilot(vessel) : null;
             return other == null ? null : vessel.vesselName + " is under " + other + " control";
         }
@@ -356,14 +391,18 @@ namespace FLTCOM.Execution
         }
 
         private static BriefingMessage Refused(BriefRequest request, string codename, string error) =>
-            new BriefingMessage(request.RequestId, null, codename, request.VesselId, request.GroupId, request.Change, error, new List<BurnPlan>(), 0, 0, null, new List<StageLine>(), new List<ContingencyNote>(), false, error, null, new List<StagePlanLine>(), new List<AutoAction>(), null);
+            new BriefingMessage(request.RequestId, null, codename, request.VesselId, request.GroupId, request.Change, error, new List<BurnPlan>(), 0, 0, null, new List<StageLine>(), new List<ContingencyNote>(), false, error, null, new List<StagePlanLine>(), new List<AutoAction>(), null, null, null);
 
-        private static OrbitChange Change(OrbitChangeRequest request, CelestialBody body) => Shape(request, body).WithAutoSystems(request.AutoSystems ?? true);
+        /// <summary>The body a landing comes down on: the destination of a direct landing, else the one the vessel orbits.</summary>
+        private static CelestialBody LandingBodyOf(Vessel vessel, OrbitChange change) =>
+            change.Destination == null ? vessel.mainBody : FlightGlobals.GetBodyByName(change.Destination) ?? vessel.mainBody;
+
+        private static OrbitChange Change(OrbitChangeRequest request, CelestialBody body) => Shape(request, body).WithAutoSystems(request.AutoSystems ?? true).WithOverride(request.Override ?? false);
 
         private static OrbitChange Shape(OrbitChangeRequest request, CelestialBody body) => request.Kind switch
         {
             ChangeKind.Launch => OrbitChange.Launch(Target(request, body)),
-            ChangeKind.Land => OrbitChange.Land(Landing(request.Landing)),
+            ChangeKind.Land => request.Body is string on && on != body.bodyName ? OrbitChange.LandOn(on, Landing(request.Landing)) : OrbitChange.Land(Landing(request.Landing)),
             ChangeKind.Circularize => OrbitChange.Circularize(),
             ChangeKind.ChangeApoapsis => OrbitChange.Apoapsis(request.Altitude ?? 0),
             ChangeKind.ChangePeriapsis => OrbitChange.Periapsis(request.Altitude ?? 0),
@@ -405,7 +444,7 @@ namespace FLTCOM.Execution
             {
                 gates.Add(new Contingency(Severity.Amber, VesselTasks.Id(chaser), "no RCS: the dock stops within 50 m, " + Guidance.DockingController.NoRcs));
             }
-            return OrbitChange.DockWith(new RendezvousTarget(meet.VesselId, meet.Name, choice.Target!.Id)).WithAutoSystems(change.AutoSystems);
+            return OrbitChange.DockWith(new RendezvousTarget(meet.VesselId, meet.Name, choice.Target!.Id)).WithAutoSystems(change.AutoSystems).WithOverride(change.Override);
         }
 
         private static VesselTask? TargetTask(OrbitChange change) =>
@@ -431,20 +470,20 @@ namespace FLTCOM.Execution
 
         private static OrbitChangeRequest Wire(OrbitChange change) => change.Kind switch
         {
-            OrbitChangeKind.Land => new OrbitChangeRequest(ChangeKind.Land, null, null, null, null, null, null, null, Wire(change.Landing!), change.AutoSystems, null),
-            OrbitChangeKind.Circularize => new OrbitChangeRequest(ChangeKind.Circularize, null, null, null, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.ChangeApoapsis => new OrbitChangeRequest(ChangeKind.ChangeApoapsis, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.ChangePeriapsis => new OrbitChangeRequest(ChangeKind.ChangePeriapsis, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.ChangeInclination => new OrbitChangeRequest(ChangeKind.ChangeInclination, null, null, change.Target, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.CircularOrbit => new OrbitChangeRequest(ChangeKind.CircularOrbit, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.RaiseApoapsis => new OrbitChangeRequest(ChangeKind.RaiseApoapsis, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.SpreadEvenly => new OrbitChangeRequest(ChangeKind.SpreadEvenly, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.Launch => new OrbitChangeRequest(ChangeKind.Launch, change.LaunchTarget!.Apoapsis, change.LaunchTarget.Periapsis, change.LaunchTarget.Inclination, change.LaunchTarget.Lan, null, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.Transfer => new OrbitChangeRequest(ChangeKind.Transfer, change.Target, null, change.ArrivalInclination, null, change.Destination, null, null, null, change.AutoSystems, null),
-            OrbitChangeKind.Rendezvous => new OrbitChangeRequest(ChangeKind.Rendezvous, null, null, null, null, null, uint.TryParse(change.Rendezvous!.VesselId, NumberStyles.None, CultureInfo.InvariantCulture, out uint id) ? id : (uint?)null, change.Rendezvous.PortId, null, change.AutoSystems, null),
-            OrbitChangeKind.Dock => new OrbitChangeRequest(ChangeKind.Dock, null, null, null, null, null, uint.TryParse(change.Rendezvous!.VesselId, NumberStyles.None, CultureInfo.InvariantCulture, out uint dock) ? dock : (uint?)null, change.Rendezvous.PortId, null, change.AutoSystems, null),
-            OrbitChangeKind.DeployConstellation => new OrbitChangeRequest(ChangeKind.DeployConstellation, change.Target, null, change.Ring!.IsEquatorial ? null : change.Ring.Inclination, change.Ring.IsEquatorial ? null : change.Ring.AscendingNode, null, null, null, null, change.AutoSystems, Wire(change.EndOfLife)),
-            _ => new OrbitChangeRequest(ChangeKind.StandardLowOrbit, null, null, null, null, null, null, null, null, change.AutoSystems, null),
+            OrbitChangeKind.Land => new OrbitChangeRequest(ChangeKind.Land, null, null, null, null, change.Destination, null, null, Wire(change.Landing!), change.AutoSystems, null, change.Override),
+            OrbitChangeKind.Circularize => new OrbitChangeRequest(ChangeKind.Circularize, null, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.ChangeApoapsis => new OrbitChangeRequest(ChangeKind.ChangeApoapsis, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.ChangePeriapsis => new OrbitChangeRequest(ChangeKind.ChangePeriapsis, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.ChangeInclination => new OrbitChangeRequest(ChangeKind.ChangeInclination, null, null, change.Target, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.CircularOrbit => new OrbitChangeRequest(ChangeKind.CircularOrbit, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.RaiseApoapsis => new OrbitChangeRequest(ChangeKind.RaiseApoapsis, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.SpreadEvenly => new OrbitChangeRequest(ChangeKind.SpreadEvenly, change.Target, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.Launch => new OrbitChangeRequest(ChangeKind.Launch, change.LaunchTarget!.Apoapsis, change.LaunchTarget.Periapsis, change.LaunchTarget.Inclination, change.LaunchTarget.Lan, null, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.Transfer => new OrbitChangeRequest(ChangeKind.Transfer, change.Target, null, change.ArrivalInclination, null, change.Destination, null, null, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.Rendezvous => new OrbitChangeRequest(ChangeKind.Rendezvous, null, null, null, null, null, uint.TryParse(change.Rendezvous!.VesselId, NumberStyles.None, CultureInfo.InvariantCulture, out uint id) ? id : (uint?)null, change.Rendezvous.PortId, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.Dock => new OrbitChangeRequest(ChangeKind.Dock, null, null, null, null, null, uint.TryParse(change.Rendezvous!.VesselId, NumberStyles.None, CultureInfo.InvariantCulture, out uint dock) ? dock : (uint?)null, change.Rendezvous.PortId, null, change.AutoSystems, null, change.Override),
+            OrbitChangeKind.DeployConstellation => new OrbitChangeRequest(ChangeKind.DeployConstellation, change.Target, null, change.Ring!.IsEquatorial ? null : change.Ring.Inclination, change.Ring.IsEquatorial ? null : change.Ring.AscendingNode, null, null, null, null, change.AutoSystems, Wire(change.EndOfLife), change.Override),
+            _ => new OrbitChangeRequest(ChangeKind.StandardLowOrbit, null, null, null, null, null, null, null, null, change.AutoSystems, null, change.Override),
         };
 
         private static Core.Protocol.EndOfLife? Wire(Core.Planning.EndOfLife end) => end switch
@@ -466,16 +505,18 @@ namespace FLTCOM.Execution
         /// <summary>The pad and the runway take their coordinates from the core; only custom uses the request's.</summary>
         private static Core.Landing.LandingTarget Landing(Core.Protocol.LandingTarget? request) => request == null
             ? Core.Landing.LandingTarget.LaunchPad
-            : Core.Landing.LandingTarget.Of((Core.Landing.LandingSiteKind)(int)request.Site, request.Latitude, request.Longitude);
+            : Core.Landing.LandingTarget.Of((Core.Landing.LandingSiteKind)(int)request.Site, request.Latitude, request.Longitude, request.Exact ?? false);
 
         private static Core.Protocol.LandingTarget Wire(Core.Landing.LandingTarget target) =>
-            new Core.Protocol.LandingTarget((Core.Protocol.LandingSite)(int)target.Site, target.Latitude, target.Longitude);
+            new Core.Protocol.LandingTarget((Core.Protocol.LandingSite)(int)target.Site, target.Latitude, target.Longitude, target.Exact ? true : (bool?)null);
 
         private static Core.Protocol.LandingPrediction? Wire(Core.Landing.LandingPrediction? p) =>
             p == null ? null : new Core.Protocol.LandingPrediction(p.Latitude, p.Longitude, p.Ut);
 
         private static DescentStatus? Wire(Core.Landing.DescentReading? d) =>
-            d == null ? null : new DescentStatus((DescentPhase)(int)d.Phase, d.Altitude, d.VerticalSpeed, double.IsInfinity(d.Miss) ? (double?)null : d.Miss);
+            d == null ? null : new DescentStatus((DescentPhase)(int)d.Phase, d.Altitude, d.VerticalSpeed, double.IsInfinity(d.Miss) ? (double?)null : d.Miss,
+                d.Clearance?.Floor, d.Stopping, d.Touchdown == null ? null : new DescentTouchdown((TouchdownPick)(int)d.Touchdown.Choice, d.Touchdown.Latitude, d.Touchdown.Longitude,
+                    d.Touchdown.Slope, d.Touchdown.Limit, d.Touchdown.FromTarget, d.Touchdown.Reach, d.Touchdown.Room));
 
         private static Core.Protocol.FlightAlarm? Wire(Core.Planning.FlightAlarm? a) =>
             a == null ? null : new Core.Protocol.FlightAlarm((Core.Protocol.AlarmKind)(int)a.Kind, a.Body, a.Text);

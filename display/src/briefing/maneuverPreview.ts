@@ -67,7 +67,7 @@ export function maneuverPreview(briefing: BriefingMessage, vessel: Vessel | null
   }
   const last = own[own.length - 1]!.burn;
   const end = Math.max(last.nodeUt, last.startUt + last.duration);
-  const now: Fleet = { protocolVersion: PROTOCOL_VERSION, type: "fleet", seq: 0, ut, warpRate: 1, activeVesselId: null, bodies: [...bodies.values()], vessels: [vessel], markers: null };
+  const now: Fleet = { protocolVersion: PROTOCOL_VERSION, type: "fleet", seq: 0, ut, warpRate: 1, activeVesselId: null, bodies: [...bodies.values()], vessels: [vessel], markers: null, comms: null, scanSat: false };
   const fleet = propagate(now, Math.max(0, end - ut));
   const home = vessel.location.kind === "orbit" ? vessel.location.orbit.referenceBody : vessel.location.body;
   const interplanetary = own.find(({ burn }) => burn.orbitAfter && bodies.get(burn.orbitAfter.referenceBody)?.orbit === null);

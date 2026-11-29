@@ -48,6 +48,7 @@
       landing: null,
       autoSystems: null,
       endOfLife: null,
+      override: null,
     };
   }
 
@@ -91,7 +92,7 @@
     if (targetId === null) {
       return null;
     }
-    return { kind, altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: targetId, targetPortId: kind === "dock" ? portId : null, landing: null, autoSystems: null, endOfLife: null };
+    return { kind, altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: targetId, targetPortId: kind === "dock" ? portId : null, landing: null, autoSystems: null, endOfLife: null, override: null };
   }
 
   const blank = (value: number | null | undefined): value is null | undefined => value === null || value === undefined || !Number.isFinite(value);
@@ -120,6 +121,7 @@
       landing: null,
       autoSystems: null,
       endOfLife: null,
+      override: null,
     };
   }
 
@@ -129,8 +131,14 @@
     { site: "custom", label: "CUSTOM LAT/LON" },
   ];
 
-  /** A landing at the pad, the runway, or custom coordinates in degrees (latitude -90..90, longitude -180..180, east positive). */
-  export function toLandRequest(site: LandingSite, latitudeDeg: number | null, longitudeDeg: number | null): OrbitChangeRequest | null {
+  /**
+   * A landing at the pad, the runway, or custom coordinates in degrees (latitude -90..90, longitude -180..180, east positive).
+   * A body other than the one orbited lands there straight from this orbit, at custom coordinates only.
+   */
+  export function toLandRequest(site: LandingSite, latitudeDeg: number | null, longitudeDeg: number | null, body: string | null = null): OrbitChangeRequest | null {
+    if (body !== null && site !== "custom") {
+      return null;
+    }
     const rad = (deg: number) => (deg * Math.PI) / 180;
     let latitude = 0;
     let longitude = 0;
@@ -141,7 +149,7 @@
       latitude = rad(latitudeDeg);
       longitude = rad(longitudeDeg);
     }
-    return { kind: "land", altitude: null, periapsis: null, inclination: null, lan: null, body: null, targetVesselId: null, targetPortId: null, landing: { site, latitude, longitude }, autoSystems: null, endOfLife: null };
+    return { kind: "land", altitude: null, periapsis: null, inclination: null, lan: null, body, targetVesselId: null, targetPortId: null, landing: { site, latitude, longitude, exact: null }, autoSystems: null, endOfLife: null, override: null };
   }
 </script>
 
@@ -166,6 +174,8 @@
     site?: LandingSite;
     latitudeDeg?: number | null;
     longitudeDeg?: number | null;
+    /** The body a landing comes down on when it is not the one orbited; bound so the surface map shows it. */
+    landOn?: string | null;
     /** The body the selected vessel orbits: a constellation is deployed around it. */
     orbitBody?: Body | null;
   }
@@ -183,6 +193,7 @@
     site = $bindable("launchPad"),
     latitudeDeg = $bindable(null),
     longitudeDeg = $bindable(null),
+    landOn = $bindable(null),
     orbitBody = null,
   }: Props = $props();
 
@@ -206,6 +217,16 @@
   $effect(() => {
     if (body === null || !bodies.includes(body)) {
       body = bodies[0] ?? null;
+    }
+  });
+  $effect(() => {
+    if (landOn !== null && (groupName !== null || !bodies.includes(landOn))) {
+      landOn = null;
+    }
+  });
+  $effect(() => {
+    if (landOn !== null && site !== "custom") {
+      site = "custom";
     }
   });
   $effect(() => {
@@ -241,7 +262,7 @@
       : kind === "rendezvous" || kind === "dock"
         ? toMeetRequest(kind, targetId, portId)
         : kind === "land"
-          ? toLandRequest(site, latitudeDeg, longitudeDeg)
+          ? toLandRequest(site, latitudeDeg, longitudeDeg, landOn)
           : kind === "deployConstellation"
             ? toDeployRequest(altitudeKm, ringInclinationDeg, ringNodeDeg, endOfLife)
             : toRequest(kind, altitudeKm, needs === "body" ? arrivalInclinationDeg : inclinationDeg, body),
@@ -361,10 +382,21 @@
       {/if}
     {:else if needs === "landing"}
       <p class="hint" data-compose-hint>CLICK THE SURFACE MAP OR ONE OF ITS MARKERS, OR PICK A SITE HERE</p>
+      {#if groupName === null && bodies.length > 0}
+        <label>
+          <span>LAND ON</span>
+          <select bind:value={landOn} data-land-body>
+            <option value={null}>THE BODY ORBITED</option>
+            {#each bodies as name (name)}
+              <option value={name}>{name.toUpperCase()}, STRAIGHT FROM THIS ORBIT</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
       <label>
         <span>LAND AT</span>
         <select bind:value={site} data-land-site>
-          {#each LANDING_SITES as entry (entry.site)}
+          {#each LANDING_SITES.filter((entry) => landOn === null || entry.site === "custom") as entry (entry.site)}
             <option value={entry.site}>{entry.label}</option>
           {/each}
         </select>
