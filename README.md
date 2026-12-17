@@ -68,7 +68,9 @@ Orbit changes (circularize, apoapsis, periapsis, inclination, circular orbit at 
 
 ## Install
 
-Install FLTCOM with [CKAN](https://github.com/KSP-CKAN/CKAN) once it is listed there, or by hand:
+**With [CKAN](https://github.com/KSP-CKAN/CKAN):** select your Kerbal Space Program 1.12.5 instance, refresh the mod list, search for FLTCOM, and install it.
+
+**By hand:**
 
 1. Download `FLTCOM-<version>.zip` from [Releases](../../releases), not the source code archive.
 2. Close KSP and back up your save.

@@ -54,7 +54,7 @@ The website sections are `#features`, `#gallery`, `#guide`, `#faq`, `#roadmap` a
 | Supported game version and packaging | `README.md`, `tools/build.ps1`, `tools/check-package.mjs`, release contents |
 | Licence and font credits | `LICENSE`, README licence paragraph, `assets/fonts/SOURCES.md`, each font's `OFL.txt` |
 
-Current implementation includes fleet tracking on a 3D map, approved orbit changes, launch to orbit, landings, moon and planet transfers, rendezvous and docking, satellite carriers with equatorial or tilted rings, automatic systems, named groups, even-spacing planning and background group burns. CKAN is **coming**, not an installation option yet; manual installation points to GitHub Releases.
+Current implementation includes fleet tracking on a 3D map, approved orbit changes, launch to orbit, landings, moon and planet transfers, rendezvous and docking, satellite carriers with equatorial or tilted rings, automatic systems, named groups, even-spacing planning and background group burns. Install through CKAN or use the manual instructions and the package on GitHub Releases.
 
 Use “available” only after the implementation and relevant checks support it. Use “planned” for anything not built. Do not invent phase numbers, completion percentages, release dates or delivery promises. Change the review date only after repeating the source review; it is not a release date. When a phase lands, record the implemented behavior and remaining limits before changing its status.
 
